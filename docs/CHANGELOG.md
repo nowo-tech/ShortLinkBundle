@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[1.1.1] - 2026-12-13](#111---2026-12-13)
 - [[1.1.0] - 2026-11-25](#110---2026-11-25)
 - [[1.0.0] - 2026-11-23](#100---2026-11-23)
 - [[0.8.0] - 2026-11-23](#080---2026-11-23)
@@ -22,11 +23,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-13
+
 ### Changed
 
 - PHP 8.6: `composer.json` allows PHP below 8.7 (was below 8.6). CI adds a forward-compatibility workflow with a
   PHP 8.6 cell and a Symfony 8.2 cell (both stable, no allowed failures).
 - Demo: Symfony 8.2.
+
+[1.1.1]: https://github.com/nowo-tech/ShortLinkBundle/releases/tag/v1.1.1
 
 ## [1.1.0] - 2026-11-25
 
@@ -377,5 +382,5 @@ First release: slices S1 (domain + persistence), S2 (public redirect) and S3 (st
 - Docs set, Spec Kit baseline, Flex recipe, demos `symfony7` (Symfony 7.4) and `symfony8` (Symfony 8.1) on FrankenPHP
   worker mode with MySQL, UiKit's admin layout and default theme (REQ-DEMO-014) and FormKit (REQ-DEMO-015).
 
-[Unreleased]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.1.1...HEAD
 [0.1.0]: https://github.com/nowo-tech/ShortLinkBundle/releases/tag/v0.1.0
