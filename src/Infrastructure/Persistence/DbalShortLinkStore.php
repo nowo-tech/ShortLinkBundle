@@ -144,8 +144,9 @@ final readonly class DbalShortLinkStore implements ShortLinkStoreInterface
             if (is_object($native) && $connection->isTransactionActive()) {
                 $this->afterCommit->hold($native, $then);
             } else {
-                $this->drainAtLevelZero($connection);
-                $this->afterCommit->run($then);
+                // Behind the ready work, run at level 0 in order (also when this call comes from a listener while the
+                // queue drains).
+                $this->afterCommit->defer($then);
             }
         }
         $this->drainAtLevelZero($connection);

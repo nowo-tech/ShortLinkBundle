@@ -156,6 +156,25 @@ final class AfterCommitLevelZeroTest extends TestCase
         self::assertEquals(1, $this->connection->fetchOne('SELECT COUNT(*) FROM zjm_probe'));
     }
 
+    public function testAListenerCallingBackIntoTheStoreKeepsTheEventOrder(): void
+    {
+        $store = $this->store();
+        $seen  = $this->recorder();
+        $this->connection->beginTransaction();
+        $store->transactional(static fn (): string => 'alice:enabled', static function (string $event) use ($seen, $store): void {
+            $seen[] = $event;
+            $store->transactional(static fn (): string => 'carol:created', static function (string $nested) use ($seen): void {
+                $seen[] = $nested;
+            });
+        });
+        $store->transactional(static fn (): string => 'bob:deleted', static function (string $event) use ($seen): void {
+            $seen[] = $event;
+        });
+        $this->connection->commit();
+        $store->transactional(static fn (): int => 0);
+        self::assertSame(['alice:enabled', 'bob:deleted', 'carol:created'], $seen->getArrayCopy(), 'audit ZJM N1');
+    }
+
     public function testTheStoreDrainsOnExitWhenTheUnitHasNoAfterCommitWork(): void
     {
         $store = $this->store();
@@ -174,7 +193,7 @@ final class AfterCommitLevelZeroTest extends TestCase
 
     public function testTheBoundaryClosesAConnectionLeftInsideATransaction(): void
     {
-        $listener = new AfterCommitQueueResetListener($this->queue, $this->registry(), null, $this->logger);
+        $listener = new AfterCommitQueueResetListener($this->queue, $this->registry(), null, $this->logger, true);
         $this->connection->beginTransaction();
         $this->connection->beginTransaction();
         $native = $this->connection->getNativeConnection();
@@ -191,6 +210,56 @@ final class AfterCommitLevelZeroTest extends TestCase
         self::assertSame(2, $this->logger->records[0]['context']['level']);
         self::assertSame(0, $this->queue->heldCount());
         self::assertEquals(1, $this->connection->fetchOne('SELECT 1'), 'the next unit gets a fresh connection');
+    }
+
+    public function testByDefaultTheBoundaryOnlyWarnsAboutAnOpenTransaction(): void
+    {
+        $listener = new AfterCommitQueueResetListener($this->queue, $this->registry(), null, $this->logger);
+        $this->connection->beginTransaction();
+        $this->connection->beginTransaction();
+        $native = $this->connection->getNativeConnection();
+        self::assertIsObject($native);
+        $ran = $this->recorder();
+        $this->queue->hold($native, static function () use ($ran): void {
+            $ran[] = 'held';
+        });
+        $listener->onBoundary();
+        self::assertSame(2, $this->connection->getTransactionNestingLevel(), 'not closed (audit ZJM N2)');
+        self::assertStringContainsString('waits for a later boundary', $this->logger->records[0]['message']);
+        self::assertSame(1, $this->queue->heldCount(), 'kept for the host commit');
+        self::assertFalse($listener->drain());
+        $this->connection->commit();
+        $this->connection->commit();
+        self::assertSame([], $ran->getArrayCopy());
+        self::assertTrue($listener->drain());
+        self::assertSame(['held'], $ran->getArrayCopy());
+    }
+
+    public function testANestedDrainKeepsTheOrder(): void
+    {
+        $native = new stdClass();
+        $ran    = $this->recorder();
+        $queue  = $this->queue;
+        $queue->hold($native, static function () use ($ran, $queue): void {
+            $ran[] = 'alice:start';
+            // A listener calling back into the bundle: its own work goes behind the ready work.
+            $queue->defer(static function () use ($ran): void {
+                $ran[] = 'carol';
+            });
+            $queue->drain();
+            $ran[] = 'alice:end';
+        });
+        $queue->hold($native, static function () use ($ran): void {
+            $ran[] = 'bob';
+        });
+        $queue->committed($native);
+        $queue->drain();
+        self::assertSame(['alice:start', 'alice:end', 'bob', 'carol'], $ran->getArrayCopy(), 'FIFO, never re-entrant (audit ZJM N1)');
+        $queue->defer(static function () use ($ran): void {
+            $ran[] = 'after';
+        });
+        $queue->drain();
+        self::assertSame(['alice:start', 'alice:end', 'bob', 'carol', 'after'], $ran->getArrayCopy(), 'the guard is released');
     }
 
     public function testTheBoundaryDrainsAtLevelZeroWithoutClosing(): void

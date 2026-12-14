@@ -12,6 +12,7 @@ use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
+use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ShortLinkBundle\Application\HostTransactionLostException;
 use Nowo\ShortLinkBundle\Application\Store\ShortLinkStoreInterface;
 use Nowo\ShortLinkBundle\Application\Store\StoredLink;
@@ -46,6 +47,7 @@ use Nowo\ShortLinkBundle\Domain\Model\UpdateShortLink;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkEraserInterface;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkManagerInterface;
 use Nowo\ShortLinkBundle\Infrastructure\Doctrine\BinaryCollation;
+use Nowo\ShortLinkBundle\Infrastructure\Persistence\AfterCommitQueue;
 use Nowo\ShortLinkBundle\Infrastructure\Persistence\AfterCommitQueueResetListener;
 use Nowo\ShortLinkBundle\Tests\Fixtures\ConcurrencyProbe;
 use Nowo\ShortLinkBundle\Tests\Fixtures\Ddd\TestQuota;
@@ -931,16 +933,42 @@ abstract class ShortLinkFunctionalTestCase extends KernelTestCase
     }
 
     /**
-     * Audit ZJM-2: a connection still inside a transaction at the end of the request is closed (worker mode), so the
-     * next request starts at level 0 and nothing of the open transaction is kept.
+     * Audit ZJM-2 / N2, default: a connection still inside a transaction at the end of the request is only reported;
+     * the host's transaction (a test wrapping the kernel, a commit in `kernel.terminate`) keeps working and its events
+     * run at the boundary after its commit.
      */
-    public function testTheBoundaryClosesAConnectionLeftInsideATransaction(): void
+    public function testTheBoundaryLeavesAnOpenTransactionAloneByDefault(): void
     {
         $connection = $this->host()->connection($this->kernel);
         $this->listener()->clear();
         $connection->beginTransaction();
         $open = $this->manager()->create($this->tenant, new CreateShortLink('https://open.example/', kind: LinkKind::email(), system: true));
         $this->boundary()->onBoundary();
+        self::assertSame(1, $connection->getTransactionNestingLevel(), 'not closed');
+        self::assertSame([], $this->listener()->of(ShortLinkCreatedEvent::class));
+        self::assertFalse($this->boundary()->drain(), 'nothing runs inside the transaction');
+        $connection->commit();
+        $this->boundary()->onBoundary();
+        self::assertCount(1, $this->listener()->of(ShortLinkCreatedEvent::class), 'the host commit after the first boundary is announced');
+        self::assertNotNull($this->manager()->find($this->tenant, $open->id));
+    }
+
+    /**
+     * Audit ZJM-2 / N2, `doctrine.close_open_transaction_at_boundary: true` (worker mode): the connection is closed, so
+     * the next request starts at level 0 and nothing of the open transaction is kept.
+     */
+    public function testTheBoundaryClosesAnOpenTransactionWhenConfigured(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $registry   = $this->container()->get('doctrine');
+        self::assertInstanceOf(ManagerRegistry::class, $registry);
+        $queue = $this->container()->get(AfterCommitQueue::class);
+        self::assertInstanceOf(AfterCommitQueue::class, $queue);
+        $boundary = new AfterCommitQueueResetListener($queue, $registry, $this->host()->entityManagerName(), null, true);
+        $this->listener()->clear();
+        $connection->beginTransaction();
+        $open = $this->manager()->create($this->tenant, new CreateShortLink('https://open.example/', kind: LinkKind::email(), system: true));
+        $boundary->onBoundary();
         self::assertSame(0, $connection->getTransactionNestingLevel());
         self::assertSame([], $this->listener()->of(ShortLinkCreatedEvent::class), 'never committed: dropped');
         self::assertNull($this->manager()->find($this->tenant, $open->id));

@@ -15,27 +15,32 @@ use function array_key_exists;
 
 /**
  * Request and message boundary of the {@see AfterCommitQueue} (`kernel.finish_request` of the main request,
- * `kernel.terminate`, `console.terminate`, Messenger `WorkerMessageHandledEvent` / `WorkerMessageFailedEvent`), so
- * worker mode without the services resetter never carries held work or an open transaction into the next request:
+ * `kernel.terminate`, `console.terminate`, Messenger `WorkerMessageHandledEvent` / `WorkerMessageFailedEvent`), and the
+ * host's way to deliver after-commit work early ({@see drain()}, service `nowo_short_link.after_commit`).
  *
- * 1. the bundle's connection still inside a transaction at the boundary (audit ZJM-2: a host that never committed, or
- *    a connection left at a stale nesting level) is logged as a warning and closed: the server rolls the transaction
- *    back and DBAL is back at nesting level 0;
- * 2. the ready work runs (the connection is at level 0 now);
- * 3. whatever is still held is dropped.
+ * At a boundary, with the bundle's connection at nesting level 0, the ready work runs and whatever is still held (a
+ * transaction that never committed through the middleware) is dropped, so worker mode without the services resetter
+ * never carries held work into the next request.
  *
- * @internal
+ * The connection still inside a transaction at the boundary (audit ZJM-2 / N2) is logged as a warning and, by default,
+ * left alone with its queue: a test that wraps the kernel in a transaction, a host that commits in a `kernel.terminate`
+ * listener, a nested console application or a Messenger worker inside a transaction keep working, and their work
+ * runs at a later boundary once they committed. With `doctrine.close_open_transaction_at_boundary: true` (worker-mode
+ * hosts that never span a request with a transaction) the connection is closed instead: the server rolls the
+ * transaction back, DBAL is back at nesting level 0, the held work is dropped.
  */
 final readonly class AfterCommitQueueResetListener
 {
     /**
      * @param string|null $entityManager `doctrine.entity_manager` (null = the default entity manager)
+     * @param bool $closeOpenTransaction `doctrine.close_open_transaction_at_boundary`
      */
     public function __construct(
         private AfterCommitQueue $queue,
         private ?ManagerRegistry $registry = null,
         private ?string $entityManager = null,
         private ?LoggerInterface $logger = null,
+        private bool $closeOpenTransaction = false,
     ) {
     }
 
@@ -54,23 +59,50 @@ final readonly class AfterCommitQueueResetListener
      */
     public function onBoundary(): void
     {
-        $this->closeOpenTransaction();
+        if (!$this->atLevelZero()) {
+            return;
+        }
         $this->queue->drain();
         $this->queue->reset();
     }
 
     /**
-     * Closes the bundle's connection when it is still inside a transaction (worker mode: the next request would
-     * otherwise inherit it).
+     * Runs the after-commit work whose transaction committed, now, when the bundle's connection is at nesting level 0
+     * (long-running daemons and loops without a request / console / Messenger boundary call this after their commit).
+     *
+     * @return bool false when the connection is still inside a transaction (nothing ran; call again after the commit)
      */
-    private function closeOpenTransaction(): void
+    public function drain(): bool
+    {
+        $connection = $this->connection();
+        if ($connection instanceof Connection && $connection->isTransactionActive()) {
+            return false;
+        }
+        $this->queue->drain();
+
+        return true;
+    }
+
+    /**
+     * Whether the bundle's connection is at nesting level 0 at the boundary; a connection still inside a transaction
+     * is logged, and closed when `doctrine.close_open_transaction_at_boundary` is on.
+     */
+    private function atLevelZero(): bool
     {
         $connection = $this->connection();
         if (!$connection instanceof Connection || !$connection->isTransactionActive()) {
-            return;
+            return true;
         }
-        ($this->logger ?? new NullLogger())->warning('nowo_short_link: the connection of "{name}" is still at transaction nesting level {level} at the end of the request; closing it (the open transaction is rolled back).', ['name' => $this->entityManager ?? 'default', 'level' => $connection->getTransactionNestingLevel()]);
+        $context = ['name' => $this->entityManager ?? 'default', 'level' => $connection->getTransactionNestingLevel()];
+        if (!$this->closeOpenTransaction) {
+            ($this->logger ?? new NullLogger())->warning('nowo_short_link: the connection of "{name}" is still at transaction nesting level {level} at the end of the request; its after-commit work waits for a later boundary (set doctrine.close_open_transaction_at_boundary to close it).', $context);
+
+            return false;
+        }
+        ($this->logger ?? new NullLogger())->warning('nowo_short_link: the connection of "{name}" is still at transaction nesting level {level} at the end of the request; closing it (the open transaction is rolled back).', $context);
         $connection->close();
+
+        return true;
     }
 
     private function connection(): ?Connection

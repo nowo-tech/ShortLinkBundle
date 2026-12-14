@@ -93,6 +93,7 @@ nowo_short_link:
         connection: null             # DBAL connection of the click tables; null = the EntityManager's
         table_prefix: ''             # '' or [a-z][a-z0-9_]{0,29}
         mapping: xml                 # xml | attribute
+        close_open_transaction_at_boundary: false  # true = close the connection (rolling back) when still inside a transaction at a request / command / message boundary (worker mode); false = warn only (docs/USAGE.md, delivery of events)
     conflict_response:               # REQ-RUNTIME-003: lock conflicts on the bundle's routes (docs/CONCURRENCY.md)
         status: null                 # 409 | 503; null = transaction-doctrine's conflict_response, else 409
         retry_after: null            # Retry-After seconds of CONFLICT_001; null = transaction-doctrine's, else 1
