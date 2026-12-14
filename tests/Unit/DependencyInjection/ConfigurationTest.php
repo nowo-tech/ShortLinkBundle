@@ -62,7 +62,7 @@ final class ConfigurationTest extends TestCase
             'email'  => ['allow_custom_code' => false, 'show_in_ui' => false, 'counted' => false],
         ], $config['kinds']);
         self::assertSame(['enabled' => false, 'path_prefix' => '/short-links', 'tenant_route_parameter' => null, 'page_size' => 25, 'stats_default_days' => 30, 'csv_max_days' => 366, 'layout_template' => null], $config['ui']);
-        self::assertSame(['entity_manager' => null, 'connection' => null, 'table_prefix' => '', 'mapping' => 'xml'], $config['doctrine']);
+        self::assertSame(['entity_manager' => null, 'connection' => null, 'table_prefix' => '', 'mapping' => 'xml', 'close_open_transaction_at_boundary' => false], $config['doctrine']);
         self::assertSame(['status' => null, 'retry_after' => null, 'commit_tracking' => 'bundle'], $config['conflict_response']);
     }
 

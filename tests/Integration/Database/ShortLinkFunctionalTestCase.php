@@ -8,9 +8,11 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception as DbalException;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
+use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ShortLinkBundle\Application\HostTransactionLostException;
 use Nowo\ShortLinkBundle\Application\Store\ShortLinkStoreInterface;
 use Nowo\ShortLinkBundle\Application\Store\StoredLink;
@@ -45,6 +47,8 @@ use Nowo\ShortLinkBundle\Domain\Model\UpdateShortLink;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkEraserInterface;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkManagerInterface;
 use Nowo\ShortLinkBundle\Infrastructure\Doctrine\BinaryCollation;
+use Nowo\ShortLinkBundle\Infrastructure\Persistence\AfterCommitQueue;
+use Nowo\ShortLinkBundle\Infrastructure\Persistence\AfterCommitQueueResetListener;
 use Nowo\ShortLinkBundle\Tests\Fixtures\ConcurrencyProbe;
 use Nowo\ShortLinkBundle\Tests\Fixtures\Ddd\TestQuota;
 use Nowo\ShortLinkBundle\Tests\Fixtures\RecordingListener;
@@ -54,7 +58,9 @@ use Nowo\ShortLinkBundle\Tests\Integration\Kernel\TestKernel;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Process\Process;
+use Symfony\Contracts\Service\ResetInterface;
 
 use function array_column;
 use function array_filter;
@@ -521,6 +527,7 @@ abstract class ShortLinkFunctionalTestCase extends KernelTestCase
         $other = $this->manager()->create($this->tenant, new CreateShortLink('https://example.com/after', kind: LinkKind::email(), system: true));
         $again = $this->manager()->create($this->tenant, new CreateShortLink('https://example.com/b', kind: LinkKind::email(), source: $source, system: true));
         $connection->commit();
+        $this->boundary()->onBoundary();
 
         self::assertSame($first->id->value, $again->id->value, 'create() with a linked source returns that link');
         self::assertNotNull($this->store()->find($this->tenant, $other->id), 'the host transaction survived the unique violation');
@@ -563,6 +570,7 @@ abstract class ShortLinkFunctionalTestCase extends KernelTestCase
             new CreateShortLink('https://example.com/new', kind: LinkKind::email(), source: new LinkSource('send-r2', null, 0), system: true),
         ]);
         $connection->commit();
+        $this->boundary()->onBoundary();
         $child->wait();
 
         self::assertTrue($child->isSuccessful(), $child->getErrorOutput());
@@ -748,7 +756,9 @@ abstract class ShortLinkFunctionalTestCase extends KernelTestCase
         $this->manager()->create($this->tenant, new CreateShortLink('https://example.com/committed', kind: LinkKind::email()));
         self::assertSame([], $this->listener()->events);
         $connection->commit();
-        self::assertCount(1, $this->listener()->of(ShortLinkCreatedEvent::class));
+        self::assertSame([], $this->listener()->events, 'never inside the driver commit (audit ZJM)');
+        $this->boundary()->onBoundary();
+        self::assertCount(1, $this->listener()->of(ShortLinkCreatedEvent::class), 'at level 0: the request boundary at the latest');
     }
 
     public function testUnknownKindsAndForbiddenCustomCodesAreRefused(): void
@@ -841,6 +851,215 @@ abstract class ShortLinkFunctionalTestCase extends KernelTestCase
             self::assertSame(BinaryCollation::for($connection->getDatabasePlatform()), $actual->getTable($prefix . 'nowo_short_link')->getColumn('code')->getPlatformOption('collation'));
             self::assertSame(BinaryCollation::for($connection->getDatabasePlatform()), $actual->getTable($prefix . 'nowo_short_link')->getColumn('created_by')->getPlatformOption('collation'));
         }
+    }
+
+    /**
+     * Audit ZJM-1/3: a host listener that writes in its own `transactional()` after a joined write. Before the fix it
+     * ran inside the driver commit at nesting level 1 (duplicates on MySQL, a lost row and a connection stuck at level
+     * 1 on PostgreSQL); now it runs at level 0, once per event, and the connection stays usable.
+     */
+    public function testAHostListenerWritingInItsOwnTransactionRunsAtLevelZero(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $connection->executeStatement('DROP TABLE IF EXISTS zjm_probe');
+        $connection->executeStatement('CREATE TABLE zjm_probe (host VARCHAR(80) NOT NULL, nesting INT NOT NULL)');
+        $events = $this->container()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $events);
+        $events->addListener(ShortLinkCreatedEvent::class, static function (ShortLinkCreatedEvent $event) use ($connection): void {
+            $level = $connection->getTransactionNestingLevel();
+            $connection->transactional(static function (Connection $c) use ($event, $level): void {
+                $c->insert('zjm_probe', ['host' => $event->targetHost, 'nesting' => $level]);
+            });
+        });
+
+        $connection->beginTransaction();
+        $this->manager()->create($this->tenant, new CreateShortLink('https://first.example/', kind: LinkKind::email(), system: true));
+        $connection->commit();
+        self::assertSame(0, $connection->getTransactionNestingLevel());
+        self::assertSame(0, (int) $this->text($connection->fetchOne('SELECT COUNT(*) FROM zjm_probe')), 'not inside the driver commit');
+
+        // The next unit of work on the same connection: runs the ready work first, at level 0, then its own.
+        $this->manager()->create($this->tenant, new CreateShortLink('https://second.example/', kind: LinkKind::email(), system: true));
+        self::assertSame(0, $connection->getTransactionNestingLevel());
+        self::assertFalse($connection->isTransactionActive());
+        // Committed for real: visible on a new connection.
+        $connection->close();
+        self::assertSame([['first.example', 0], ['second.example', 0]], $this->probeRows($connection), 'each listener write committed exactly once, at level 0');
+
+        // A following host unit on the same connection still works.
+        $connection->beginTransaction();
+        $this->manager()->create($this->tenant, new CreateShortLink('https://third.example/', kind: LinkKind::email(), system: true));
+        $connection->commit();
+        $this->boundary()->onBoundary();
+        self::assertSame(0, $connection->getTransactionNestingLevel());
+        self::assertCount(3, $this->probeRows($connection));
+        $connection->executeStatement('DROP TABLE zjm_probe');
+    }
+
+    /**
+     * Audit ZJM-4: a driver commit that fails (a PostgreSQL deferred unique constraint) drops the held event; it never
+     * shows up with a later transaction of the same connection.
+     */
+    public function testAFailedCommitLeavesNoPhantomEvent(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        if (!$connection->getDatabasePlatform() instanceof PostgreSQLPlatform) {
+            self::markTestSkipped('Deferred constraints: PostgreSQL only.');
+        }
+        $connection->executeStatement('DROP TABLE IF EXISTS zjm_defer');
+        $connection->executeStatement('CREATE TABLE zjm_defer (id INT NOT NULL, CONSTRAINT zjm_defer_u UNIQUE (id) DEFERRABLE INITIALLY DEFERRED)');
+        $this->listener()->clear();
+
+        $connection->beginTransaction();
+        $connection->executeStatement('INSERT INTO zjm_defer (id) VALUES (1), (1)');
+        $failed = $this->manager()->create($this->tenant, new CreateShortLink('https://failed.example/', kind: LinkKind::email(), system: true));
+        try {
+            $connection->commit();
+            self::fail('the deferred constraint fails the commit');
+        } catch (UniqueConstraintViolationException) {
+        }
+        self::assertSame(0, $connection->getTransactionNestingLevel());
+
+        $connection->beginTransaction();
+        $this->manager()->create($this->tenant, new CreateShortLink('https://kept.example/', kind: LinkKind::email(), system: true));
+        $connection->commit();
+        $this->boundary()->onBoundary();
+        $hosts = [];
+        foreach ($this->listener()->of(ShortLinkCreatedEvent::class) as $event) {
+            $hosts[] = $event->targetHost;
+        }
+        self::assertSame(['kept.example'], $hosts, 'no phantom event of the failed transaction');
+        self::assertNull($this->manager()->find($this->tenant, $failed->id));
+        $connection->executeStatement('DROP TABLE zjm_defer');
+    }
+
+    /**
+     * Audit ZJM-2 / N2, default: a connection still inside a transaction at the end of the request is only reported;
+     * the host's transaction (a test wrapping the kernel, a commit in `kernel.terminate`) keeps working and its events
+     * run at the boundary after its commit.
+     */
+    public function testTheBoundaryLeavesAnOpenTransactionAloneByDefault(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $this->listener()->clear();
+        $connection->beginTransaction();
+        $open = $this->manager()->create($this->tenant, new CreateShortLink('https://open.example/', kind: LinkKind::email(), system: true));
+        $this->boundary()->onBoundary();
+        self::assertSame(1, $connection->getTransactionNestingLevel(), 'not closed');
+        self::assertSame([], $this->listener()->of(ShortLinkCreatedEvent::class));
+        self::assertFalse($this->boundary()->drain(), 'nothing runs inside the transaction');
+        $connection->commit();
+        $this->boundary()->onBoundary();
+        self::assertCount(1, $this->listener()->of(ShortLinkCreatedEvent::class), 'the host commit after the first boundary is announced');
+        self::assertNotNull($this->manager()->find($this->tenant, $open->id));
+    }
+
+    /**
+     * Audit ZJM-2 / N2, `doctrine.close_open_transaction_at_boundary: true` (worker mode): the connection is closed, so
+     * the next request starts at level 0 and nothing of the open transaction is kept.
+     */
+    public function testTheBoundaryClosesAnOpenTransactionWhenConfigured(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $registry   = $this->container()->get('doctrine');
+        self::assertInstanceOf(ManagerRegistry::class, $registry);
+        $queue = $this->container()->get(AfterCommitQueue::class);
+        self::assertInstanceOf(AfterCommitQueue::class, $queue);
+        $boundary = new AfterCommitQueueResetListener($queue, $registry, $this->host()->entityManagerName(), null, true);
+        $this->listener()->clear();
+        $connection->beginTransaction();
+        $open = $this->manager()->create($this->tenant, new CreateShortLink('https://open.example/', kind: LinkKind::email(), system: true));
+        $boundary->onBoundary();
+        self::assertSame(0, $connection->getTransactionNestingLevel());
+        self::assertSame([], $this->listener()->of(ShortLinkCreatedEvent::class), 'never committed: dropped');
+        self::assertNull($this->manager()->find($this->tenant, $open->id));
+        $this->manager()->create($this->tenant, new CreateShortLink('https://next.example/', kind: LinkKind::email(), system: true));
+        self::assertCount(1, $this->listener()->of(ShortLinkCreatedEvent::class));
+    }
+
+    /**
+     * Audit ZJM R1: `kernel.reset` (Messenger after every message, the test client between requests) inside a host
+     * transaction neither runs nor drops anything: the event of the unit committed before it and the event of the open
+     * transaction both arrive once the host commits.
+     */
+    public function testKernelResetInsideATransactionKeepsCommittedAndHeldEvents(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $this->listener()->clear();
+        $connection->beginTransaction();
+        $this->manager()->create($this->tenant, new CreateShortLink('https://first.example/', kind: LinkKind::email(), system: true));
+        $connection->commit();
+        $connection->beginTransaction();
+        $this->manager()->create($this->tenant, new CreateShortLink('https://second.example/', kind: LinkKind::email(), system: true));
+        $this->boundary()->onBoundary();
+        $resetter = $this->container()->get('services_resetter');
+        self::assertInstanceOf(ResetInterface::class, $resetter);
+        $resetter->reset();
+        self::assertSame(1, $connection->getTransactionNestingLevel());
+        self::assertSame([], $this->listener()->of(ShortLinkCreatedEvent::class), 'nothing runs inside the open transaction');
+        $connection->commit();
+        $this->boundary()->onBoundary();
+        self::assertCount(2, $this->listener()->of(ShortLinkCreatedEvent::class), 'nothing committed is dropped');
+    }
+
+    /**
+     * Audit ZJM R1: `kernel.reset` at level 0 delivers the ready events.
+     */
+    public function testKernelResetAtLevelZeroDeliversReadyEvents(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $this->listener()->clear();
+        $connection->beginTransaction();
+        $this->manager()->create($this->tenant, new CreateShortLink('https://first.example/', kind: LinkKind::email(), system: true));
+        $connection->commit();
+        $this->boundary(); // built by the first boundary event of the process, before any kernel.reset
+        $resetter = $this->container()->get('services_resetter');
+        self::assertInstanceOf(ResetInterface::class, $resetter);
+        $resetter->reset();
+        self::assertCount(1, $this->listener()->of(ShortLinkCreatedEvent::class));
+    }
+
+    /**
+     * Audit ZJM R2: a write inside a savepoint the host rolls back is never announced; a released savepoint keeps it.
+     */
+    public function testASavepointRollbackDropsItsEvent(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $this->listener()->clear();
+        $connection->beginTransaction();
+        $connection->beginTransaction();
+        $undone = $this->manager()->create($this->tenant, new CreateShortLink('https://undone.example/', kind: LinkKind::email(), system: true));
+        $connection->rollBack();
+        $connection->beginTransaction();
+        $kept = $this->manager()->create($this->tenant, new CreateShortLink('https://kept.example/', kind: LinkKind::email(), system: true));
+        $connection->commit();
+        $connection->commit();
+        $this->boundary()->onBoundary();
+        $created = $this->listener()->of(ShortLinkCreatedEvent::class);
+        self::assertCount(1, $created);
+        self::assertTrue($created[0]->id->equals($kept->id));
+        self::assertNull($this->manager()->find($this->tenant, $undone->id));
+    }
+
+    protected function boundary(): AfterCommitQueueResetListener
+    {
+        $service = $this->container()->get(AfterCommitQueueResetListener::class);
+        self::assertInstanceOf(AfterCommitQueueResetListener::class, $service);
+
+        return $service;
+    }
+
+    /**
+     * @return list<array{string, int}>
+     */
+    private function probeRows(Connection $connection): array
+    {
+        $rows = [];
+        foreach ($connection->fetchAllAssociative('SELECT host, nesting FROM zjm_probe ORDER BY host') as $row) {
+            $rows[] = [$this->text($row['host']), (int) $this->text($row['nesting'])];
+        }
+
+        return $rows;
     }
 
     protected function manager(): ShortLinkManagerInterface

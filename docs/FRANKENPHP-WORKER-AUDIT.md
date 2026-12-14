@@ -6,7 +6,7 @@
 | Audited revision | S2 redirect (2026-11-12), re-checked per release; last re-check 0.8.0 (`704be94`, 2026-11-23) for the 1.0.0 candidate |
 | Audit date | 2026-11-12 |
 | Method | Manual review of every file under `src/`; PHPStan `ruleset-classic` + `ruleset-worker-strict` + `ruleset-hardening`; Igor (`composer igor`); `WorkerRequestLoopTest` (one kernel, 2,000 requests, two tenants alternating, memory drift < 1 MiB) |
-| **Verdict** | ✅ **Viable** — every S1 service is `readonly` and stateless except the after-commit queue, which holds request-scoped work and drops it at every request / message boundary and on `kernel.reset` |
+| **Verdict** | ✅ **Viable** — every S1 service is `readonly` and stateless except the after-commit queue, which holds request-scoped work and drops it at every request / message boundary and on `kernel.reset` when the connection is at level 0 |
 
 ## Table of contents
 
@@ -25,7 +25,7 @@ between requests (REQ-RUNTIME-002).
 
 | Area | Status | Notes |
 |------|--------|-------|
-| Mutable state in shared services | ✅ | Only `AfterCommitQueue` (events of writes that joined an open host transaction, weak-keyed by connection), cleared on `kernel.finish_request` (main), `kernel.terminate`, `console.terminate`, Messenger worker events and `kernel.reset` |
+| Mutable state in shared services | ✅ | Only `AfterCommitQueue` (events of writes that joined an open host transaction, weak-keyed by connection, and committed events waiting for nesting level 0), drained at level 0 (ready work, a `draining` flag set and cleared inside one `drain()` call), a connection left inside a transaction reported (closed with `doctrine.close_open_transaction_at_boundary`, recommended in worker mode), and cleared on `kernel.finish_request` (main), `kernel.terminate`, `console.terminate`, Messenger worker events and `kernel.reset` (the reset listener, with the same level check: never inside a transaction, never dropping committed work, audit ZJM R1) |
 | Statics | ✅ | None |
 | Randomness | ✅ | `random_int()` per character, no seeded engine kept |
 | Request-dependent reads | ✅ | Access (token storage), tenant context and short-URL base (request context) are read on every call |

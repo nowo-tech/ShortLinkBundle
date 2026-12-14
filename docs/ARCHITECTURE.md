@@ -45,7 +45,11 @@ mounted (for Beacon: `/organizations/{uuid}/short-links`, `ui.tenant_route_param
   and writes go through `DbalShortLinkStore` on the configured entity manager's connection: the host's unit of work is
   never flushed (rule 6).
 - Writes join an open host transaction; their after-commit work (the events) is held by `AfterCommitQueue` until the
-  outermost commit (DBAL middleware), dropped on rollback and at every request / message boundary (worker mode).
+  outermost commit (DBAL middleware), dropped on rollback, on a failed commit and at every request / message boundary
+  (worker mode). The commit only marks it ready: it runs once the connection is back at nesting level 0 (the store's
+  next unit of work or the boundary), never inside the driver commit (audit ZJM), in commit order (a nested drain returns at once). A
+  connection still inside a transaction at the boundary is logged and keeps its queue, or is closed with
+  `doctrine.close_open_transaction_at_boundary: true` (worker mode).
 - The click tables (S2 / S3) are plain DBAL tables added to the same schema by `ClickTablesSchemaListener`.
 
 ## Where the code is

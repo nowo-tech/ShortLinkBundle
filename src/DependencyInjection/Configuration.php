@@ -464,6 +464,7 @@ final class Configuration implements ConfigurationInterface
                     ->end()
                 ->end()
                 ->enumNode('mapping')->values(['xml', 'attribute'])->defaultValue('xml')->info('XML (default) or the attribute twin of the same entity')->end()
+                ->booleanNode('close_open_transaction_at_boundary')->defaultFalse()->info('worker mode: close the connection (rolling its transaction back) when it is still inside a transaction at the end of a request / command / message; false = log a warning only')->end()
             ->end();
 
         return $node;

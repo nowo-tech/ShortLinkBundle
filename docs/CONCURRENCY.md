@@ -19,7 +19,10 @@ through the ORM unit of work, so the host's EntityManager is never flushed, clea
 Every write unit runs through `DbalShortLinkStore::transactional()`, which uses nowo-tech/transaction-doctrine's DBAL
 runner (`DoctrineTransactionRunner::forConnection()`): one transaction per unit, joined to an open host transaction
 through a savepoint; a failed unit is rolled back to the level it started at (savepoint-aware, rule 3) and a lock
-conflict is rethrown as a `TransientStorageFailure`. Events go out after the outermost commit, never on rollback.
+conflict is rethrown as a `TransientStorageFailure`. Events go out after the outermost commit, never on rollback or a
+failed commit, and never inside the driver commit (audit ZJM): they run once the connection is back at nesting level
+0, at the store's next unit of work or at the request / command / message boundary at the latest, so a listener may
+write in its own `transactional()`.
 
 | Path | Transaction | Concurrency control | Conflict answer |
 |------|-------------|---------------------|-----------------|

@@ -23,6 +23,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `kernel.reset` (Messenger resets the services after every message, the test client between requests) no longer
+  drops after-commit work: it now runs through the same level check as the request boundary. At nesting level 0 the
+  ready work runs first; inside a host transaction nothing runs and nothing is dropped, so events of a unit that
+  already committed are no longer lost (audit ZJM R1).
+- A write made inside a savepoint that the host rolled back is no longer announced: held work remembers its nesting
+  level, a rollback to a savepoint drops what was written at that level or deeper, and a released savepoint hands it
+  to the enclosing level (audit ZJM R2, the NotifyKit QL-M2 design).
+- The public `drain()` returns `false` when it is called by after-commit work while the queue drains (nothing ran
+  there; the outer drain runs it).
+- After-commit events ran inside the driver commit (audit ZJM): a host listener of a joined write that wrote in its
+  own `transactional()` opened a savepoint outside any transaction, at DBAL nesting level 1 (duplicates after a
+  retry on MySQL, a lost row and a connection stuck at level 1 on PostgreSQL). The outermost commit now only marks
+  the held work ready; it runs once the connection is back at level 0, at the store's next unit of work or at the
+  request / command / message boundary at the latest.
+- A failed driver commit (a PostgreSQL deferred constraint, a lost connection) now drops the held after-commit work
+  before the failure is rethrown; it was kept and announced with the next transaction of the connection.
+- The bundle's connection still inside a transaction at the end of a request, command or message is logged as a
+  warning; its after-commit work waits for a later boundary (audit ZJM-2 / N2).
+- `AfterCommitQueue::drain()` is no longer re-entrant: a listener that calls back into the bundle while events are
+  delivered no longer delivers the rest first; events arrive in commit order (audit ZJM N1).
+
+### Changed
+
+- **Event timing** (behaviour change, hence 1.2.0): events of a write that joined a host transaction no longer run
+  inside the host's `commit()`; they run at the bundle's next call on that connection at nesting level 0 or at the
+  request / command / message boundary. See "Delivery of events" in USAGE.md.
+
+### Added
+
+- `doctrine.close_open_transaction_at_boundary` (default `false`): close the bundle's connection, rolling its
+  transaction back, when it is still inside a transaction at a request / command / message boundary (FrankenPHP
+  worker mode).
+- Service `nowo_short_link.after_commit` (`AfterCommitQueueResetListener::drain()`): delivers committed events now
+  when the connection is at nesting level 0, for daemons without a request / console / Messenger boundary.
+
 ## [1.1.1] - 2026-12-13
 
 ### Changed
