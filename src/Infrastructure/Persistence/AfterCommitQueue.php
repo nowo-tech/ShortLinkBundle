@@ -26,15 +26,19 @@ use function count;
  *   work starts or ends outside a transaction ({@see DbalShortLinkStore}) and at every request / command / message
  *   boundary ({@see AfterCommitQueueResetListener}). Joined events therefore arrive at the latest at the boundary.
  *
- * Worker mode: everything is request state. The boundary drains the ready work and then drops what is still held (a
- * transaction that never committed through the middleware); `kernel.reset` drops both with a warning. Weak keys: a
- * closed connection takes its held work with it.
+ * - Work written inside a savepoint the host rolls back is dropped; a released savepoint hands its work to the enclosing
+ *   level ({@see AfterCommitConnection} reports the savepoint statements, audit ZJM R2).
+ *
+ * Worker mode: everything is request state. At every boundary and on `kernel.reset` the reset listener checks the
+ * connection first: at level 0 the ready work runs and what is still held (a transaction that never committed through
+ * the middleware) is dropped with a warning; inside a transaction nothing runs and nothing is dropped (audit ZJM R1).
+ * Weak keys: a closed connection takes its held work with it.
  *
  * @internal
  */
 final class AfterCommitQueue implements ResetInterface
 {
-    /** @var WeakMap<object, list<Closure(): void>> */
+    /** @var WeakMap<object, list<array{int, Closure(): void}>> nesting level at which the work was written, work */
     private WeakMap $held;
 
     /** @var list<Closure(): void> work whose host transaction committed, waiting for level 0 */
@@ -56,10 +60,11 @@ final class AfterCommitQueue implements ResetInterface
      * Holds work until the outermost commit of this native connection.
      *
      * @param Closure(): void $work
+     * @param int $level the connection's nesting level when the work was written (a rollback to that savepoint drops it)
      */
-    public function hold(object $nativeConnection, Closure $work): void
+    public function hold(object $nativeConnection, Closure $work, int $level = 1): void
     {
-        $this->held[$nativeConnection] = [...($this->held[$nativeConnection] ?? []), $work];
+        $this->held[$nativeConnection] = [...($this->held[$nativeConnection] ?? []), [$level, $work]];
     }
 
     /**
@@ -68,7 +73,7 @@ final class AfterCommitQueue implements ResetInterface
      */
     public function committed(object $nativeConnection): void
     {
-        foreach ($this->held[$nativeConnection] ?? [] as $work) {
+        foreach ($this->held[$nativeConnection] ?? [] as [, $work]) {
             $this->ready[] = $work;
         }
         unset($this->held[$nativeConnection]);
@@ -80,6 +85,33 @@ final class AfterCommitQueue implements ResetInterface
     public function rolledBack(object $nativeConnection): void
     {
         unset($this->held[$nativeConnection]);
+    }
+
+    /**
+     * The host rolled back to the savepoint of nesting level $level: forgets the work held at that level or deeper, so
+     * a write the host undid is never announced (audit ZJM R2).
+     */
+    public function savepointRolledBack(object $nativeConnection, int $level): void
+    {
+        $kept = [];
+        foreach ($this->held[$nativeConnection] ?? [] as $item) {
+            if ($item[0] < $level) {
+                $kept[] = $item;
+            }
+        }
+        $this->store($nativeConnection, $kept);
+    }
+
+    /**
+     * The savepoint of nesting level $level was released: its work now belongs to the enclosing level.
+     */
+    public function savepointReleased(object $nativeConnection, int $level): void
+    {
+        $moved = [];
+        foreach ($this->held[$nativeConnection] ?? [] as [$at, $work]) {
+            $moved[] = [$at >= $level ? $level - 1 : $at, $work];
+        }
+        $this->store($nativeConnection, $moved);
     }
 
     /**
@@ -97,11 +129,13 @@ final class AfterCommitQueue implements ResetInterface
      * Runs the ready work, oldest first (work that becomes ready meanwhile runs too). Call it only with the connection
      * at nesting level 0. Not re-entrant: a call made by a work item while the queue drains returns at once, and the
      * outer loop runs what was added meanwhile in FIFO order (audit ZJM N1).
+     *
+     * @return bool false when called while the queue drains (nothing ran here; the outer loop runs it)
      */
-    public function drain(): void
+    public function drain(): bool
     {
         if ($this->draining) {
-            return;
+            return false;
         }
         $this->draining = true;
         try {
@@ -111,6 +145,8 @@ final class AfterCommitQueue implements ResetInterface
         } finally {
             $this->draining = false;
         }
+
+        return true;
     }
 
     /**
@@ -149,17 +185,35 @@ final class AfterCommitQueue implements ResetInterface
     }
 
     /**
-     * Drops everything still held or ready (request / message boundary after {@see drain()}, `kernel.reset`): work of a
-     * transaction that never committed through the bundle's DBAL middleware, or committed work that could not run at
-     * level 0. Logged as a warning.
+     * Drops what is still held or ready. Only {@see AfterCommitQueueResetListener} calls it, at a boundary or on
+     * `kernel.reset` (the listener carries that tag, not this service), after {@see drain()} and only with the
+     * connection at nesting level 0: what is left is work of a transaction that never committed through the bundle's
+     * DBAL middleware. Logged as a warning. While the queue drains it does nothing (the outer loop still runs the ready
+     * work, audit ZJM R1).
      */
     public function reset(): void
     {
+        if ($this->draining) {
+            return;
+        }
         $count = $this->heldCount() + $this->readyCount();
         if ($count > 0) {
-            ($this->logger ?? new NullLogger())->warning('nowo_short_link: dropped {count} after-commit item(s) that could not run (no commit through the bundle middleware, or the connection never returned to level 0).', ['count' => $count]);
+            ($this->logger ?? new NullLogger())->warning('nowo_short_link: dropped {count} after-commit item(s) of a transaction that did not commit through the bundle middleware.', ['count' => $count]);
         }
         $this->held  = new WeakMap();
         $this->ready = [];
+    }
+
+    /**
+     * @param list<array{int, Closure(): void}> $items
+     */
+    private function store(object $nativeConnection, array $items): void
+    {
+        if ($items === []) {
+            unset($this->held[$nativeConnection]);
+
+            return;
+        }
+        $this->held[$nativeConnection] = $items;
     }
 }

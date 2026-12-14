@@ -235,6 +235,67 @@ final class AfterCommitLevelZeroTest extends TestCase
         self::assertSame(['held'], $ran->getArrayCopy());
     }
 
+    public function testWhileTheQueueDrainsANestedDrainAndResetDoNothing(): void
+    {
+        $native = new stdClass();
+        $ran    = $this->recorder();
+        $queue  = $this->queue;
+        $queue->hold($native, static function () use ($ran, $queue): void {
+            $ran[] = ['nested drain', $queue->drain()];
+            $queue->reset();
+        });
+        $queue->hold($native, static function () use ($ran): void {
+            $ran[] = 'second';
+        });
+        $queue->committed($native);
+        self::assertTrue($queue->drain());
+        self::assertSame([['nested drain', false], 'second'], $ran->getArrayCopy(), 'nothing dropped while draining (audit ZJM R1)');
+        self::assertSame([], $this->logger->records);
+    }
+
+    public function testKernelResetUsesTheLevelCheck(): void
+    {
+        $listener = new AfterCommitQueueResetListener($this->queue, $this->registry(), null, $this->logger);
+        $native   = $this->connection->getNativeConnection();
+        self::assertIsObject($native);
+        $ran = $this->recorder();
+        $this->queue->hold($native, static function () use ($ran): void {
+            $ran[] = 'committed';
+        });
+        $this->queue->committed($native);
+        $this->connection->beginTransaction();
+        $listener->reset();
+        self::assertSame([], $ran->getArrayCopy(), 'nothing runs inside a transaction');
+        self::assertSame(1, $this->queue->readyCount(), 'committed work is kept');
+        $this->connection->commit();
+        $listener->reset();
+        self::assertSame(['committed'], $ran->getArrayCopy());
+        self::assertSame(0, $this->queue->readyCount());
+    }
+
+    public function testASavepointRollbackDropsOnlyItsWork(): void
+    {
+        $native = new stdClass();
+        $ran    = $this->recorder();
+        foreach ([[1, 'outer'], [2, 'released'], [3, 'rolled back']] as [$level, $name]) {
+            $this->queue->hold($native, static function () use ($ran, $name): void {
+                $ran[] = $name;
+            }, $level);
+        }
+        $this->queue->savepointRolledBack($native, 3);
+        $this->queue->savepointReleased($native, 2);
+        $this->queue->savepointRolledBack($native, 2);
+        self::assertSame(2, $this->queue->heldCount(), 'released work moved to level 1');
+        $this->queue->savepointRolledBack($native, 1);
+        self::assertSame(0, $this->queue->heldCount());
+        $this->queue->hold($native, static function () use ($ran): void {
+            $ran[] = 'kept';
+        });
+        $this->queue->committed($native);
+        $this->queue->drain();
+        self::assertSame(['kept'], $ran->getArrayCopy());
+    }
+
     public function testANestedDrainKeepsTheOrder(): void
     {
         $native = new stdClass();

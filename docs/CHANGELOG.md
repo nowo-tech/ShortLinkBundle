@@ -25,6 +25,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `kernel.reset` (Messenger resets the services after every message, the test client between requests) no longer
+  drops after-commit work: it now runs through the same level check as the request boundary. At nesting level 0 the
+  ready work runs first; inside a host transaction nothing runs and nothing is dropped, so events of a unit that
+  already committed are no longer lost (audit ZJM R1).
+- A write made inside a savepoint that the host rolled back is no longer announced: held work remembers its nesting
+  level, a rollback to a savepoint drops what was written at that level or deeper, and a released savepoint hands it
+  to the enclosing level (audit ZJM R2, the NotifyKit QL-M2 design).
+- The public `drain()` returns `false` when it is called by after-commit work while the queue drains (nothing ran
+  there; the outer drain runs it).
 - After-commit events ran inside the driver commit (audit ZJM): a host listener of a joined write that wrote in its
   own `transactional()` opened a savepoint outside any transaction, at DBAL nesting level 1 (duplicates after a
   retry on MySQL, a lost row and a connection stuck at level 1 on PostgreSQL). The outermost commit now only marks

@@ -244,10 +244,10 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
 
         // Persistence (DBAL, after-commit events).
         $container->register(AfterCommitQueue::class, AfterCommitQueue::class)
-            ->setArguments([$logger])
-            ->addTag('kernel.reset', ['method' => 'reset']);
+            ->setArguments([$logger]);
         $reset = $container->register(AfterCommitQueueResetListener::class, AfterCommitQueueResetListener::class)
             ->setArguments([new Reference(AfterCommitQueue::class), new Reference('doctrine'), $config['doctrine']['entity_manager'], $logger, $config['doctrine']['close_open_transaction_at_boundary']])
+            ->addTag('kernel.reset', ['method' => 'reset'])
             ->addTag('kernel.event_listener', ['event' => 'kernel.finish_request', 'method' => 'onFinishRequest', 'priority' => -1024])
             ->addTag('kernel.event_listener', ['event' => 'kernel.terminate', 'method' => 'onBoundary', 'priority' => -1024])
             ->addTag('kernel.event_listener', ['event' => 'console.terminate', 'method' => 'onBoundary', 'priority' => -1024]);

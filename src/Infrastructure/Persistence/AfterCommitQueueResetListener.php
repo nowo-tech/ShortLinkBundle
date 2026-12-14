@@ -10,6 +10,7 @@ use Doctrine\Persistence\ManagerRegistry;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpKernel\Event\FinishRequestEvent;
+use Symfony\Contracts\Service\ResetInterface;
 
 use function array_key_exists;
 
@@ -29,7 +30,7 @@ use function array_key_exists;
  * hosts that never span a request with a transaction) the connection is closed instead: the server rolls the
  * transaction back, DBAL is back at nesting level 0, the held work is dropped.
  */
-final readonly class AfterCommitQueueResetListener
+final readonly class AfterCommitQueueResetListener implements ResetInterface
 {
     /**
      * @param string|null $entityManager `doctrine.entity_manager` (null = the default entity manager)
@@ -55,6 +56,16 @@ final readonly class AfterCommitQueueResetListener
     }
 
     /**
+     * `kernel.reset` (Messenger resets the services after every message, the test client between requests): the same
+     * level check as a boundary, so committed work is never dropped and nothing runs inside an open transaction
+     * (audit ZJM R1).
+     */
+    public function reset(): void
+    {
+        $this->onBoundary();
+    }
+
+    /**
      * `kernel.terminate`, `console.terminate` and the Messenger worker events.
      */
     public function onBoundary(): void
@@ -70,7 +81,8 @@ final readonly class AfterCommitQueueResetListener
      * Runs the after-commit work whose transaction committed, now, when the bundle's connection is at nesting level 0
      * (long-running daemons and loops without a request / console / Messenger boundary call this after their commit).
      *
-     * @return bool false when the connection is still inside a transaction (nothing ran; call again after the commit)
+     * @return bool false when the connection is still inside a transaction, or when called by after-commit work while
+     *              the queue drains (nothing ran here; call again after the commit / the outer drain runs it)
      */
     public function drain(): bool
     {
@@ -78,9 +90,8 @@ final readonly class AfterCommitQueueResetListener
         if ($connection instanceof Connection && $connection->isTransactionActive()) {
             return false;
         }
-        $this->queue->drain();
 
-        return true;
+        return $this->queue->drain();
     }
 
     /**

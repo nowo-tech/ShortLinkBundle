@@ -60,6 +60,7 @@ use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Process\Process;
+use Symfony\Contracts\Service\ResetInterface;
 
 use function array_column;
 use function array_filter;
@@ -974,6 +975,70 @@ abstract class ShortLinkFunctionalTestCase extends KernelTestCase
         self::assertNull($this->manager()->find($this->tenant, $open->id));
         $this->manager()->create($this->tenant, new CreateShortLink('https://next.example/', kind: LinkKind::email(), system: true));
         self::assertCount(1, $this->listener()->of(ShortLinkCreatedEvent::class));
+    }
+
+    /**
+     * Audit ZJM R1: `kernel.reset` (Messenger after every message, the test client between requests) inside a host
+     * transaction neither runs nor drops anything: the event of the unit committed before it and the event of the open
+     * transaction both arrive once the host commits.
+     */
+    public function testKernelResetInsideATransactionKeepsCommittedAndHeldEvents(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $this->listener()->clear();
+        $connection->beginTransaction();
+        $this->manager()->create($this->tenant, new CreateShortLink('https://first.example/', kind: LinkKind::email(), system: true));
+        $connection->commit();
+        $connection->beginTransaction();
+        $this->manager()->create($this->tenant, new CreateShortLink('https://second.example/', kind: LinkKind::email(), system: true));
+        $this->boundary()->onBoundary();
+        $resetter = $this->container()->get('services_resetter');
+        self::assertInstanceOf(ResetInterface::class, $resetter);
+        $resetter->reset();
+        self::assertSame(1, $connection->getTransactionNestingLevel());
+        self::assertSame([], $this->listener()->of(ShortLinkCreatedEvent::class), 'nothing runs inside the open transaction');
+        $connection->commit();
+        $this->boundary()->onBoundary();
+        self::assertCount(2, $this->listener()->of(ShortLinkCreatedEvent::class), 'nothing committed is dropped');
+    }
+
+    /**
+     * Audit ZJM R1: `kernel.reset` at level 0 delivers the ready events.
+     */
+    public function testKernelResetAtLevelZeroDeliversReadyEvents(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $this->listener()->clear();
+        $connection->beginTransaction();
+        $this->manager()->create($this->tenant, new CreateShortLink('https://first.example/', kind: LinkKind::email(), system: true));
+        $connection->commit();
+        $this->boundary(); // built by the first boundary event of the process, before any kernel.reset
+        $resetter = $this->container()->get('services_resetter');
+        self::assertInstanceOf(ResetInterface::class, $resetter);
+        $resetter->reset();
+        self::assertCount(1, $this->listener()->of(ShortLinkCreatedEvent::class));
+    }
+
+    /**
+     * Audit ZJM R2: a write inside a savepoint the host rolls back is never announced; a released savepoint keeps it.
+     */
+    public function testASavepointRollbackDropsItsEvent(): void
+    {
+        $connection = $this->host()->connection($this->kernel);
+        $this->listener()->clear();
+        $connection->beginTransaction();
+        $connection->beginTransaction();
+        $undone = $this->manager()->create($this->tenant, new CreateShortLink('https://undone.example/', kind: LinkKind::email(), system: true));
+        $connection->rollBack();
+        $connection->beginTransaction();
+        $kept = $this->manager()->create($this->tenant, new CreateShortLink('https://kept.example/', kind: LinkKind::email(), system: true));
+        $connection->commit();
+        $connection->commit();
+        $this->boundary()->onBoundary();
+        $created = $this->listener()->of(ShortLinkCreatedEvent::class);
+        self::assertCount(1, $created);
+        self::assertTrue($created[0]->id->equals($kept->id));
+        self::assertNull($this->manager()->find($this->tenant, $undone->id));
     }
 
     protected function boundary(): AfterCommitQueueResetListener
