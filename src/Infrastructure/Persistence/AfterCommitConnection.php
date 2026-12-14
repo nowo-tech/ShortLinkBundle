@@ -6,11 +6,13 @@ namespace Nowo\ShortLinkBundle\Infrastructure\Persistence;
 
 use Doctrine\DBAL\Driver\Connection;
 use Doctrine\DBAL\Driver\Middleware\AbstractConnectionMiddleware;
+use Throwable;
 
 use function is_object;
 
 /**
- * Driver connection of {@see AfterCommitMiddleware}: reports the outermost commit / rollback to the queue.
+ * Driver connection of {@see AfterCommitMiddleware}: reports the outermost commit / rollback (and a failed commit) to the
+ * queue.
  *
  * @internal
  */
@@ -25,11 +27,22 @@ final class AfterCommitConnection extends AbstractConnectionMiddleware
     }
 
     /**
-     * Commits, then runs the work held for this connection.
+     * Commits, then marks the work held for this connection ready: it runs once DBAL is back at nesting level 0, never
+     * inside this driver commit (audit ZJM). A failed commit (a PostgreSQL deferred constraint, a lost connection)
+     * drops the held work before the failure is rethrown, so it can never run with a later transaction.
      */
     public function commit(): void
     {
-        parent::commit();
+        try {
+            parent::commit();
+        } catch (Throwable $exception) {
+            $native = $this->getNativeConnection();
+            if (is_object($native)) {
+                $this->queue->rolledBack($native);
+            }
+
+            throw $exception;
+        }
         $native = $this->getNativeConnection();
         if (is_object($native)) {
             $this->queue->committed($native);

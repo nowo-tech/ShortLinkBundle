@@ -11,14 +11,23 @@ use Symfony\Contracts\Service\ResetInterface;
 use Throwable;
 use WeakMap;
 
+use function array_shift;
 use function count;
 
 /**
- * After-commit work of writes that joined a host transaction (contract §3.4, rule 7): held per native connection until the
- * outermost commit ({@see AfterCommitConnection}), dropped on rollback.
+ * After-commit work of writes that joined a host transaction (contract §3.4, rule 7, audit ZJM).
  *
- * Worker mode: the held work is request state, so it is dropped at every request / message boundary
- * ({@see AfterCommitQueueResetListener}) and on `kernel.reset`; nothing is ever held across requests. Weak keys: a
+ * - **Held** per native connection until the outermost commit ({@see AfterCommitConnection}); dropped when that
+ *   transaction rolls back or its driver commit fails.
+ * - The outermost commit only moves it to **ready**: at that moment DBAL still reports nesting level 1 although the
+ *   server transaction is gone, so nothing may run then (a listener opening a transaction would get a savepoint outside
+ *   any transaction: duplicates on MySQL, a lost row and a connection stuck at level 1 on PostgreSQL).
+ * - Ready work runs in {@see drain()}, called only where the connection is at level 0: when the store's next unit of
+ *   work starts or ends outside a transaction ({@see DbalShortLinkStore}) and at every request / command / message
+ *   boundary ({@see AfterCommitQueueResetListener}). Joined events therefore arrive at the latest at the boundary.
+ *
+ * Worker mode: everything is request state. The boundary drains the ready work and then drops what is still held (a
+ * transaction that never committed through the middleware); `kernel.reset` drops both with a warning. Weak keys: a
  * closed connection takes its held work with it.
  *
  * @internal
@@ -27,6 +36,9 @@ final class AfterCommitQueue implements ResetInterface
 {
     /** @var WeakMap<object, list<Closure(): void>> */
     private WeakMap $held;
+
+    /** @var list<Closure(): void> work whose host transaction committed, waiting for level 0 */
+    private array $ready = [];
 
     /**
      * @param LoggerInterface|null $logger failures of after-commit work are logged here, never thrown
@@ -47,15 +59,15 @@ final class AfterCommitQueue implements ResetInterface
     }
 
     /**
-     * The outermost transaction of this connection committed: runs and forgets its held work.
+     * The outermost transaction of this connection committed (called from inside the driver commit): its held work
+     * becomes ready. Nothing runs here.
      */
     public function committed(object $nativeConnection): void
     {
-        $work = $this->held[$nativeConnection] ?? [];
-        unset($this->held[$nativeConnection]);
-        foreach ($work as $item) {
-            $this->run($item);
+        foreach ($this->held[$nativeConnection] ?? [] as $work) {
+            $this->ready[] = $work;
         }
+        unset($this->held[$nativeConnection]);
     }
 
     /**
@@ -64,6 +76,17 @@ final class AfterCommitQueue implements ResetInterface
     public function rolledBack(object $nativeConnection): void
     {
         unset($this->held[$nativeConnection]);
+    }
+
+    /**
+     * Runs the ready work, oldest first (work that becomes ready meanwhile runs too). Call it only with the connection
+     * at nesting level 0.
+     */
+    public function drain(): void
+    {
+        while ($this->ready !== []) {
+            $this->run(array_shift($this->ready));
+        }
     }
 
     /**
@@ -94,15 +117,25 @@ final class AfterCommitQueue implements ResetInterface
     }
 
     /**
-     * Drops everything still held (request / message boundary, `kernel.reset`). Held work at a boundary means the
-     * surrounding transaction never committed through the bundle's DBAL middleware: logged as a warning.
+     * How many committed work items wait for level 0.
+     */
+    public function readyCount(): int
+    {
+        return count($this->ready);
+    }
+
+    /**
+     * Drops everything still held or ready (request / message boundary after {@see drain()}, `kernel.reset`): work of a
+     * transaction that never committed through the bundle's DBAL middleware, or committed work that could not run at
+     * level 0. Logged as a warning.
      */
     public function reset(): void
     {
-        $count = $this->heldCount();
+        $count = $this->heldCount() + $this->readyCount();
         if ($count > 0) {
-            ($this->logger ?? new NullLogger())->warning('nowo_short_link: dropped {count} after-commit item(s) of a transaction that did not commit through the bundle middleware.', ['count' => $count]);
+            ($this->logger ?? new NullLogger())->warning('nowo_short_link: dropped {count} after-commit item(s) that could not run (no commit through the bundle middleware, or the connection never returned to level 0).', ['count' => $count]);
         }
-        $this->held = new WeakMap();
+        $this->held  = new WeakMap();
+        $this->ready = [];
     }
 }

@@ -63,7 +63,8 @@ use function substr;
  * so the host's EntityManager is never flushed (rule 6). Writes run through transaction-doctrine's DBAL runner
  * (REQ-RUNTIME-003 rules 1 and 3: one transaction per write unit, a failed nested unit rolls back to its savepoint, a
  * lock conflict is rethrown as a TransientStorageFailure), join an open host transaction and hold their after-commit
- * work until the outermost commit ({@see AfterCommitQueue}). Every tenant-scoped read filters on the tenant and
+ * work until the outermost commit ({@see AfterCommitQueue}), then run it once the connection is back at nesting level 0
+ * (the next unit of work or the request / message boundary; never inside the driver commit, audit ZJM). Every tenant-scoped read filters on the tenant and
  * re-checks tenant, id and code with `===` in PHP (rule LQ). Stateless (worker mode); a lost connection is reopened
  * once outside a transaction, and a write unit is replayed on it only when the connection was lost before the work
  * finished (a connection lost during COMMIT has an unknown outcome and is rethrown, never replayed).
@@ -112,7 +113,8 @@ final readonly class DbalShortLinkStore implements ShortLinkStoreInterface
     public function transactional(Closure $work, ?Closure $afterCommit = null, ?TenantKey $lockTenant = null): mixed
     {
         $connection = $this->connection();
-        $joined     = $connection->isTransactionActive();
+        $this->drainAtLevelZero($connection);
+        $joined = $connection->isTransactionActive();
         if ($joined && $lockTenant instanceof TenantKey) {
             // The MySQL / MariaDB lock is a session lock released when the unit returns, before a host commit: it
             // would not cover the host's commit (audit UK-SL-2), and a failed release could not close the connection.
@@ -134,20 +136,32 @@ final readonly class DbalShortLinkStore implements ShortLinkStoreInterface
                 $this->unlockTenant($connection, $lockTenant);
             }
         }
-        if (!$afterCommit instanceof Closure) {
-            return $result;
+        if ($afterCommit instanceof Closure) {
+            $then = static function () use ($afterCommit, $result): void {
+                $afterCommit($result);
+            };
+            $native = $joined ? $connection->getNativeConnection() : null;
+            if (is_object($native) && $connection->isTransactionActive()) {
+                $this->afterCommit->hold($native, $then);
+            } else {
+                $this->drainAtLevelZero($connection);
+                $this->afterCommit->run($then);
+            }
         }
-        $then = static function () use ($afterCommit, $result): void {
-            $afterCommit($result);
-        };
-        $native = $joined ? $connection->getNativeConnection() : null;
-        if (is_object($native) && $connection->isTransactionActive()) {
-            $this->afterCommit->hold($native, $then);
-        } else {
-            $this->afterCommit->run($then);
-        }
+        $this->drainAtLevelZero($connection);
 
         return $result;
+    }
+
+    /**
+     * A safe point (audit ZJM): with the connection at nesting level 0, work made ready by an earlier host commit runs
+     * now. Never inside a transaction, so never inside the driver commit.
+     */
+    private function drainAtLevelZero(Connection $connection): void
+    {
+        if (!$connection->isTransactionActive()) {
+            $this->afterCommit->drain();
+        }
     }
 
     /**

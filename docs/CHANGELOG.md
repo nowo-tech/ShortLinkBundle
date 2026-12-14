@@ -23,6 +23,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- After-commit events ran inside the driver commit (audit ZJM): a host listener of a joined write that wrote in its
+  own `transactional()` opened a savepoint outside any transaction, at DBAL nesting level 1 (duplicates after a
+  retry on MySQL, a lost row and a connection stuck at level 1 on PostgreSQL). The outermost commit now only marks
+  the held work ready; it runs once the connection is back at level 0, at the store's next unit of work or at the
+  request / command / message boundary at the latest.
+- A failed driver commit (a PostgreSQL deferred constraint, a lost connection) now drops the held after-commit work
+  before the failure is rethrown; it was kept and announced with the next transaction of the connection.
+- Worker mode: the boundary listener closes the bundle's connection (with a warning) when it is still inside a
+  transaction at the end of a request, command or message, so the next one starts at nesting level 0.
+
 ## [1.1.1] - 2026-12-13
 
 ### Changed

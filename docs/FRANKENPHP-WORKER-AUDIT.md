@@ -25,7 +25,7 @@ between requests (REQ-RUNTIME-002).
 
 | Area | Status | Notes |
 |------|--------|-------|
-| Mutable state in shared services | ✅ | Only `AfterCommitQueue` (events of writes that joined an open host transaction, weak-keyed by connection), cleared on `kernel.finish_request` (main), `kernel.terminate`, `console.terminate`, Messenger worker events and `kernel.reset` |
+| Mutable state in shared services | ✅ | Only `AfterCommitQueue` (events of writes that joined an open host transaction, weak-keyed by connection, and committed events waiting for nesting level 0), drained (ready work), the connection closed when left inside a transaction, and cleared on `kernel.finish_request` (main), `kernel.terminate`, `console.terminate`, Messenger worker events and `kernel.reset` |
 | Statics | ✅ | None |
 | Randomness | ✅ | `random_int()` per character, no seeded engine kept |
 | Request-dependent reads | ✅ | Access (token storage), tenant context and short-URL base (request context) are read on every call |
