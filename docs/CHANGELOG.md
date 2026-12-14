@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[1.2.0] - 2026-12-14](#120---2026-12-14)
 - [[1.1.1] - 2026-12-13](#111---2026-12-13)
 - [[1.1.0] - 2026-11-25](#110---2026-11-25)
 - [[1.0.0] - 2026-11-23](#100---2026-11-23)
@@ -22,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[0.1.0] - 2026-11-12](#010---2026-11-12)
 
 ## [Unreleased]
+
+## [1.2.0] - 2026-12-14
 
 ### Fixed
 
@@ -59,6 +62,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   worker mode).
 - Service `nowo_short_link.after_commit` (`AfterCommitQueueResetListener::drain()`): delivers committed events now
   when the connection is at nesting level 0, for daemons without a request / console / Messenger boundary.
+
+[1.2.0]: https://github.com/nowo-tech/ShortLinkBundle/releases/tag/v1.2.0
 
 ## [1.1.1] - 2026-12-13
 
@@ -420,5 +425,5 @@ First release: slices S1 (domain + persistence), S2 (public redirect) and S3 (st
 - Docs set, Spec Kit baseline, Flex recipe, demos `symfony7` (Symfony 7.4) and `symfony8` (Symfony 8.1) on FrankenPHP
   worker mode with MySQL, UiKit's admin layout and default theme (REQ-DEMO-014) and FormKit (REQ-DEMO-015).
 
-[Unreleased]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.2.0...HEAD
 [0.1.0]: https://github.com/nowo-tech/ShortLinkBundle/releases/tag/v0.1.0
