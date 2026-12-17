@@ -24,6 +24,46 @@ the **Audit** row of §13 (REQ audit at 100 %, REQ-SEC-004 audit of the candidat
   FormKit forms, REQ-DEMO-014/015), and the 221 conventions accepted 2026-11-12 (UUIDv7 string(36) binary ids, XML
   mapping default + attribute twin, public HTTP APIs versioned and disabled by default).
 
+## Table of contents
+
+- [0. Findings that shaped the contract](#0-findings-that-shaped-the-contract)
+- [1. Package](#1-package)
+- [2. Shape](#2-shape)
+- [3. Public API (framework-free domain; layered namespaces)](#3-public-api-framework-free-domain-layered-namespaces)
+  - [3.1 Value objects (`Nowo\ShortLinkBundle\Domain\…`, all `final readonly`, validated in the constructor)](#31-value-objects-nowoshortlinkbundledomain-all-final-readonly-validated-in-the-constructor)
+  - [3.2 Ports the host implements (all optional; default in brackets)](#32-ports-the-host-implements-all-optional-default-in-brackets)
+  - [3.3 Services the host calls](#33-services-the-host-calls)
+  - [3.4 Events (`Nowo\ShortLinkBundle\Domain\Event`, dispatched after commit, ids and VOs only)](#34-events-nowoshortlinkbundledomainevent-dispatched-after-commit-ids-and-vos-only)
+  - [3.5 Routes](#35-routes)
+- [4. Configuration (strict tree, REQ-SF-006)](#4-configuration-strict-tree-req-sf-006)
+- [5. Data model (bundle-owned; the host references links by id)](#5-data-model-bundle-owned-the-host-references-links-by-id)
+  - [5.1 `nowo_short_link` (ORM entity `ShortLink`, XML mapping default + attribute twin)](#51-nowo_short_link-orm-entity-shortlink-xml-mapping-default--attribute-twin)
+  - [5.2 Click tables (DBAL, created by a `postGenerateSchema` listener; no ORM entity)](#52-click-tables-dbal-created-by-a-postgenerateschema-listener-no-orm-entity)
+  - [5.3 Rollup algorithm (`nowo:short-link:rollup`, Beacon runs it daily)](#53-rollup-algorithm-nowoshort-linkrollup-beacon-runs-it-daily)
+- [6. Codes](#6-codes)
+  - [6.1 Random codes](#61-random-codes)
+  - [6.2 Custom codes](#62-custom-codes)
+  - [6.3 Reserved words (built in, case-insensitive, plus `code.reserved` and the host provider)](#63-reserved-words-built-in-case-insensitive-plus-codereserved-and-the-host-provider)
+  - [6.4 Lookup semantics](#64-lookup-semantics)
+- [7. Redirect (`GET|HEAD /s/{code}`)](#7-redirect-gethead-scode)
+  - [7.1 Order (first failure answers)](#71-order-first-failure-answers)
+  - [7.2 Response headers](#72-response-headers)
+  - [7.3 Click recording](#73-click-recording)
+  - [7.4 Performance budget (SC-003: p95 < 20 ms without session)](#74-performance-budget-sc-003-p95--20-ms-without-session)
+  - [7.5 Worker mode (REQ-RUNTIME-002)](#75-worker-mode-req-runtime-002)
+- [8. Target guard](#8-target-guard)
+- [9. Security model](#9-security-model)
+- [10. GDPR](#10-gdpr)
+- [11. UI (opt-in, REQ-UI-001/002/003, UiKit scaffolds + FormKit)](#11-ui-opt-in-req-ui-001002003-uikit-scaffolds--formkit)
+- [12. Standard vs DDD host (REQ-ARCH-001)](#12-standard-vs-ddd-host-req-arch-001)
+- [13. Slices and acceptance tests](#13-slices-and-acceptance-tests)
+- [14. Audit points](#14-audit-points)
+  - [14.1 For the REQ-SEC-004 audit (checklist handed to the auditor)](#141-for-the-req-sec-004-audit-checklist-handed-to-the-auditor)
+  - [14.2 REQ applicability (100 % before 1.0.0; N/A recorded with a reason)](#142-req-applicability-100--before-100-na-recorded-with-a-reason)
+- [15. Questions for the owner (Q-O)](#15-questions-for-the-owner-q-o)
+- [16. Questions for Beacon (Q-B)](#16-questions-for-beacon-q-b)
+- [17. Answers (2026-11-12) — contract v1.0](#17-answers-2026-11-12--contract-v10)
+
 ## 0. Findings that shaped the contract
 
 | # | Finding | Effect |
