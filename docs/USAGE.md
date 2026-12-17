@@ -5,13 +5,17 @@
 - [Status](#status)
 - [Creating and managing links](#creating-and-managing-links)
 - [Generated links (e-mail sends)](#generated-links-e-mail-sends)
+  - [Links to the application's own pages](#links-to-the-applications-own-pages)
 - [Errors](#errors)
 - [Events](#events)
 - [Ports for multi-tenant and DDD hosts](#ports-for-multi-tenant-and-ddd-hosts)
+- [Statistics](#statistics)
 - [Usage counts](#usage-counts)
 - [Source retention](#source-retention)
-- [Management UI](#management-ui)
+- [Maintenance commands](#maintenance-commands)
+- [Personal data (GDPR)](#personal-data-gdpr)
 - [Redirect path and firewalls](#redirect-path-and-firewalls)
+- [Management UI](#management-ui)
 
 ## Status
 

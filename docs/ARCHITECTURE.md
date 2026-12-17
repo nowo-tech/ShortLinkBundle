@@ -5,7 +5,8 @@
 - [Layers](#layers)
 - [Standard and DDD hosts](#standard-and-ddd-hosts)
 - [What the bundle owns and what the host owns](#what-the-bundle-owns-and-what-the-host-owns)
-- [S0 state](#s0-state)
+- [Persistence and events (S1)](#persistence-and-events-s1)
+- [Where the code is](#where-the-code-is)
 - [Architecture checks](#architecture-checks)
 
 ## Layers
