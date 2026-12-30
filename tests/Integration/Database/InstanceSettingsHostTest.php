@@ -144,10 +144,11 @@ final class InstanceSettingsHostTest extends KernelTestCase
     #[DataProvider('keysThatAcceptAnEnvironmentVariable')]
     public function testAMissingVariableBreaksNothingThatDoesNotNeedIt(array $config, string $retentionHelp, string $pageSizeHelp): void
     {
-        $this->boot(config: $config);
-        $warmup = new CommandTester((new Application($this->kernel))->find('cache:warmup'));
+        // Its own kernel: Doctrine refuses to warm up its metadata cache when something has already loaded the metadata.
+        $warmup = new CommandTester((new Application($this->newKernel(true, $config)))->find('cache:warmup'));
         self::assertSame(0, $warmup->execute([]));
 
+        $this->boot(config: $config);
         $this->client->request('GET', '/echo', server: ['HTTP_X_TEST_TENANT' => 'acme']);
         self::assertSame(200, $this->client->getResponse()->getStatusCode());
 
@@ -228,27 +229,8 @@ final class InstanceSettingsHostTest extends KernelTestCase
      */
     private function boot(bool $instanceSettings = true, array $config = []): void
     {
-        $configure = $this->host()->configure();
-        /** @var array<string, mixed> $config */
-        $config = array_replace_recursive([
-            'click_log'        => ['retention' => 'P60D'],
-            'ui'               => ['enabled' => true, 'tenant_route_parameter' => 'workspace', 'page_size' => 100],
-            'quota'            => ['default_limit' => null],
-            'runtime_settings' => ['source' => $instanceSettings ? 'instance_settings' : 'config'],
-        ], $config);
-        $this->kernel = $this->bootKernel(
-            $this->host()->bundleConfig($config),
-            TestKernel::defaultDatabaseUrl(),
-            static function (ContainerConfigurator $container, string $url) use ($configure): void {
-                $configure($container, $url);
-                $container->services()->set(QueryCount::class)->public()->set(QueryCounter::class)->args([service(QueryCount::class)])->tag('doctrine.middleware');
-                $container->services()->set(HostSettingsSection::class)->tag(NowoInstanceSettingsBundle::SECTION_TAG);
-            },
-            security: true,
-            ui: true,
-            instanceSettings: $instanceSettings,
-        );
-        $connection = $this->host()->connection($this->kernel);
+        $this->kernel = $this->newKernel($instanceSettings, $config);
+        $connection   = $this->host()->connection($this->kernel);
         foreach ($connection->createSchemaManager()->listTableNames() as $table) {
             if (str_starts_with($table, 'instance_setting')) {
                 $connection->executeStatement('DROP TABLE ' . $table);
@@ -263,6 +245,34 @@ final class InstanceSettingsHostTest extends KernelTestCase
         $users        = $this->service('security.user.provider.concrete.users');
         self::assertInstanceOf(UserProviderInterface::class, $users);
         $client->loginUser($users->loadUserByIdentifier('admin'), 'main');
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function newKernel(bool $instanceSettings, array $config): TestKernel
+    {
+        $configure = $this->host()->configure();
+        /** @var array<string, mixed> $config */
+        $config = array_replace_recursive([
+            'click_log'        => ['retention' => 'P60D'],
+            'ui'               => ['enabled' => true, 'tenant_route_parameter' => 'workspace', 'page_size' => 100],
+            'quota'            => ['default_limit' => null],
+            'runtime_settings' => ['source' => $instanceSettings ? 'instance_settings' : 'config'],
+        ], $config);
+
+        return $this->bootKernel(
+            $this->host()->bundleConfig($config),
+            TestKernel::defaultDatabaseUrl(),
+            static function (ContainerConfigurator $container, string $url) use ($configure): void {
+                $configure($container, $url);
+                $container->services()->set(QueryCount::class)->public()->set(QueryCounter::class)->args([service(QueryCount::class)])->tag('doctrine.middleware');
+                $container->services()->set(HostSettingsSection::class)->tag(NowoInstanceSettingsBundle::SECTION_TAG);
+            },
+            security: true,
+            ui: true,
+            instanceSettings: $instanceSettings,
+        );
     }
 
     private function service(string $id): object
