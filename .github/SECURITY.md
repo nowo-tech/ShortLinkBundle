@@ -4,11 +4,9 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.1.x   | :white_check_mark: (first tag, after the REQ-SEC-004 audit of S1) |
-| unreleased (`main`, newer slices) | :x: |
+| 1.2.x   | :white_check_mark: |
 
-ShortLinkBundle is tagged 0.x per slice (0.1.0 … 0.5.0, owner decision Q-O2), each after its immediate REQ-SEC-004
-audit; only the latest 0.x minor receives fixes until 1.0.0. See [docs/ROADMAP.md](../docs/ROADMAP.md).
+1.2.x is the current release line. See [docs/CHANGELOG.md](../docs/CHANGELOG.md) for the releases.
 
 ## Reporting a Vulnerability
 
