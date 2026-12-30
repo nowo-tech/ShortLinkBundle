@@ -493,7 +493,7 @@ S4 (0.2.0) adds the management UI; nothing changes until you enable it.
        prefix: /organizations/{uuid}        # optional host prefix
    ```
 
-   With a prefix parameter, set `ui.tenant_route_parameter` (Beacon: `uuid`) so the UI keeps it in its links.
+   With a prefix parameter, set `ui.tenant_route_parameter` (the host application: `uuid`) so the UI keeps it in its links.
 3. The pages need sessions (CSRF tokens) and your firewall in front of them; access is the access port (`View` /
    `Manage`), the tenant the tenant-context port.
 4. New configuration keys with defaults: `code.custom_code_rate_limit` (`enabled: true`, `limit: 10`,

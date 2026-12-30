@@ -11,7 +11,7 @@
 - [Routes and prefixes (REQ-SF-004)](#routes-and-prefixes-req-sf-004)
 - [FormKit profile](#formkit-profile)
 - [Container parameters](#container-parameters)
-- [Symfony Beacon example](#symfony-beacon-example)
+- [Host application example](#host-application-example)
 
 The tree is strict (REQ-SF-006): unknown keys and invalid values are refused at container build, and the message names
 the path and the allowed values. Every key of the contract exists from S0; S1 wires the manager, the ports and the store (no route before S2).
@@ -27,7 +27,7 @@ nowo_short_link:
         not_found_template: '@NowoShortLinkBundle/redirect/not_found.html.twig'
         rate_limit:
             enabled: true
-            cache_pool: cache.app    # give a fast shared pool (Redis / APCu); Beacon: cache.rate_limiter
+            cache_pool: cache.app    # give a fast shared pool (Redis / APCu); the host application: cache.rate_limiter
             ipv6_prefix: 64          # 56..64: IPv6 clients are limited per network (IPv4 per address)
             misses: { limit: 20, interval: '1 minute' }   # unknown / disabled / expired / deleted codes, per IP
             hits:   { limit: 120, interval: '1 minute' }  # active links, per IP
@@ -83,7 +83,7 @@ nowo_short_link:
     ui:
         enabled: false
         path_prefix: /short-links
-        tenant_route_parameter: null # route parameter of the host prefix kept in UI links (Beacon: uuid)
+        tenant_route_parameter: null # route parameter of the host prefix kept in UI links (the host application: uuid)
         page_size: 25                # 10..100
         stats_default_days: 30       # 1..366
         csv_max_days: 366            # 1..366: a longer CSV range keeps its last days
@@ -191,7 +191,7 @@ unchanged since 0.1.
 | `@NowoShortLinkBundle/Resources/config/routes/redirect.php` | `RedirectRouteLoader` (`nowo_short_link_redirect`) | The attribute path is `%nowo_short_link.redirect_path_prefix%/{code}`; the router resolves the container parameter (from `redirect.path_prefix`), as with the 0.2 PHP route file |
 | `@NowoShortLinkBundle/Resources/config/routes/ui.php` | `UiRouteLoader` (`nowo_short_link_ui`) | The attribute paths are relative (`/` for the index, `/new`, `/{id}/edit`, …); the loader prepends `ui.path_prefix` as is (the index is the prefix itself) and returns no route while `ui.enabled` is false |
 
-A `prefix:` / `requirements:` on the host import still applies on top (Beacon: `/organizations/{uuid}`). Every route
+A `prefix:` / `requirements:` on the host import still applies on top (the host application: `/organizations/{uuid}`). Every route
 keeps its 0.2 name, path, methods, requirements, defaults (`_controller`, `_stateless` on the redirect), options and
 order, on the standard and the DDD host and with custom prefixes: `tests/Integration/Routing/RouteCollectionFixtureTest.php`
 compares the collection with the fixture dumped before the attributes (`tests/Fixtures/Routing/`). The controller
@@ -214,9 +214,9 @@ The UI forms use the FormKit profile `short_link`, prepended by the bundle (`tra
 | `nowo_short_link.table_prefix` | `doctrine.table_prefix` |
 | `nowo_short_link.config` | The processed tree |
 
-## Symfony Beacon example
+## Host application example
 
-From the Beacon answers (contract §17):
+From the host application answers (contract §17):
 
 ```yaml
 nowo_short_link:

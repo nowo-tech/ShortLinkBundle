@@ -37,7 +37,7 @@ There is no host entity to extend, no trait and no mapped superclass: the only e
 
 The bundle owns codes, targets, the redirect, the click log, rollups, purge and the UI. The host owns tenants, who may
 view / manage, plan limits, the denylist source, the country lookup, the rate-limiter cache pool and where the UI is
-mounted (for Beacon: `/organizations/{uuid}/short-links`, `ui.tenant_route_parameter: uuid`).
+mounted (for the host application: `/organizations/{uuid}/short-links`, `ui.tenant_route_parameter: uuid`).
 
 ## Persistence and events (S1)
 
