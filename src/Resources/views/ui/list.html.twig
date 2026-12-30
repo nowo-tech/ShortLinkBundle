@@ -1,10 +1,12 @@
 {#
   Short links list (contract §11, REQ-UI-003): UiKit list scaffold. Variables: page (Nowo\UiKitBundle\View\ListPage;
-  rows: Presentation\View\ShortLinkRow: link, clicks, machine, stats, edit), next_href / first_href (keyset pages, null when none).
+  rows: Presentation\View\ShortLinkRow: link, clicks, machine, stats, edit), next_href / first_href (keyset pages,
+  null when none), form_dialog (id of the create / edit dialog, null without Manage).
   Header action (create), filters (search, state), table frame, row actions (statistics; edit, disable / enable,
   delete behind the UiKit confirm dialog with Manage), empty state and confirm dialogs come from the scaffold; this
-  template fills the row cells (nowo_ui_list_row) and the keyset navigation (nowo_short_link_pager, inside
-  nowo_ui_list_after). Values are printed escaped; the target is shown as its host, the full URL as the title.
+  template fills the row cells (nowo_ui_list_row), the keyset navigation (nowo_short_link_pager) and the shell of the
+  create / edit dialog (nowo_short_link_form_dialog), the last two inside nowo_ui_list_after. Values are printed
+  escaped; the target is shown as its host, the full URL as the title.
 
   Override: a template that extends '@!NowoShortLinkBundle/ui/list.html.twig' and overrides one of these blocks. Restyle
   through nowo_ui_kit.theme (slots), never here.
@@ -54,5 +56,8 @@
                 {% if next_href|default(null) %}<a class="{{ nowo_ui_class('btn_secondary', page.bundle) }}" href="{{ next_href }}" rel="next" data-testid="short-link-next">{{ 'ui.list.next_page'|trans({}, 'NowoShortLinkBundle') }}</a>{% endif %}
             </nav>
         {% endif %}
+    {% endblock %}
+    {% block nowo_short_link_form_dialog %}
+        {% if form_dialog|default(null) %}{{ include('@NowoShortLinkBundle/ui/_form_dialog.html.twig', {id: form_dialog, bundle: page.bundle}, false) }}{% endif %}
     {% endblock %}
 {% endblock %}

@@ -19,6 +19,7 @@ Contract §3 ([CONTRACT.md](CONTRACT.md)):
 | `Nowo\ShortLinkBundle\Application` | `ShortLinkManager`, `ShortLinkStatsReader`, `CodeGenerator`, `ClickRecorder` | Use the ports only |
 | `Nowo\ShortLinkBundle\Infrastructure` | Doctrine (entity, XML + attribute mapping, DBAL tables, repositories), Symfony (controller, forms, commands, rate limiter, guard bridge, default port implementations) | Never flushes the host EntityManager |
 | `Nowo\ShortLinkBundle\Presentation` | UI controllers, view models, Twig | UiKit scaffolds + FormKit forms |
+| `Nowo\ShortLinkBundle\Settings` | The settings port, its values, the list of settings and the two InstanceSettingsBundle adapters | A consumer gets the port and asks on every use, never a value in its constructor (REQ-RUNTIME-004) |
 
 ## Standard and DDD hosts
 
@@ -65,8 +66,8 @@ requirement ids.
 | Deptrac layer | Namespaces | May depend on |
 | --- | --- | --- |
 | `Domain` | `Domain` | itself, `psr/clock`, `psr/log`, `psr/event-dispatcher`, `nowo-tech/transaction-contract` |
-| `Application` | `Application`, plus the Messenger message `Infrastructure\Messenger\RecordShortLinkClick` (a framework-free DTO; hosts route it by class name, so it is not moved) | `Domain` and the same contract packages |
-| `Infrastructure` | `Infrastructure` except the HTTP edge below | `Domain`, `Application`, Symfony, Doctrine, Twig, transaction-doctrine, UiKit / FormKit, OutboundUrlGuard, MigrationsKit contracts |
+| `Application` | `Application`, plus the Messenger message `Infrastructure\Messenger\RecordShortLinkClick` (a framework-free DTO; hosts route it by class name, so it is not moved) and the port, values and list of `Settings` | `Domain` and the same contract packages |
+| `Infrastructure` | `Infrastructure` except the HTTP edge below, plus the InstanceSettingsBundle adapters of `Settings` | `Domain`, `Application`, Symfony, Doctrine, Twig, transaction-doctrine, UiKit / FormKit, OutboundUrlGuard, MigrationsKit contracts, InstanceSettingsBundle |
 | `UI` | `Presentation`, `Infrastructure\{Http, Security}`, the route loaders in `Infrastructure\Routing` | `Domain`, `Application`, Symfony, Twig, transaction-doctrine, UiKit / FormKit |
 | `DependencyInjection` | `DependencyInjection`, the bundle class | every layer (composition root) |
 

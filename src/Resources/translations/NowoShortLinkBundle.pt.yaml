@@ -135,3 +135,15 @@ ui:
         preview: "Pré-visualização de link"
         scanner: "Analisador de e-mail"
         unknown: "Desconhecido"
+settings:
+    short_link:
+        label: "Links curtos"
+        intro: "Um campo vazio mantém o valor da configuração da aplicação."
+        quota_default_limit: "Links curtos por espaço de trabalho"
+        quota_default_limit_help: "Links que cada espaço de trabalho pode ter. 0 = não se pode criar nenhum."
+        click_log_retention: "Conservar os cliques em bruto durante"
+        click_log_retention_help: "Duração ISO 8601, por exemplo P90D (90 dias) ou P1Y. A limpeza elimina os cliques em bruto mais antigos; as estatísticas diárias mantêm-se."
+        click_log_retention_invalid: "Indique uma duração ISO 8601, por exemplo P90D, de pelo menos %days% dias e não superior ao tempo de conservação das estatísticas diárias."
+        page_size: "Links por página"
+        stats_default_days: "Dias mostrados nas estatísticas"
+        csv_max_days: "Exportação CSV mais longa (dias)"

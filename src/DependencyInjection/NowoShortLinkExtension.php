@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Nowo\ShortLinkBundle\DependencyInjection;
 
 use LogicException;
+use Nowo\InstanceSettingsBundle\NowoInstanceSettingsBundle;
+use Nowo\InstanceSettingsBundle\Settings\InstanceSettingsInterface;
 use Nowo\OutboundUrlGuardBundle\Guard\OutboundUrlGuard;
 use Nowo\ShortLinkBundle\Application\Click\ClickRecorder;
 use Nowo\ShortLinkBundle\Application\Click\RedirectResolver;
@@ -83,9 +85,14 @@ use Nowo\ShortLinkBundle\Presentation\Form\ShortLinkFilterType;
 use Nowo\ShortLinkBundle\Presentation\Form\ShortLinkType;
 use Nowo\ShortLinkBundle\Presentation\Form\StatsRangeType;
 use Nowo\ShortLinkBundle\Presentation\Routing\UiRouteLoader;
+use Nowo\ShortLinkBundle\Settings\ConfiguredShortLinkConfigProvider;
+use Nowo\ShortLinkBundle\Settings\InstanceSettingsShortLinkConfigProvider;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
+use Nowo\ShortLinkBundle\Settings\ShortLinkRuntimeSettingsSection;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponsePolicy;
 use Nowo\TransactionDoctrine\WriteUnit\CommitLedger;
 use Nowo\TransactionDoctrine\WriteUnit\Dbal\CommitTrackingMiddleware;
+use Nowo\UiKitBundle\Dialog\RemoteDialogResponder;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -104,6 +111,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function implode;
+use function interface_exists;
 use function is_array;
 use function is_string;
 use function sprintf;
@@ -150,10 +158,18 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
         ['ui', 'path_prefix'],
         ['doctrine', 'table_prefix'],
         ['target', 'allow_own_host'],
+        ['runtime_settings', 'source'],
     ];
 
     /** FormKit profile of the UI forms (`nowo_form_kit.profiles.short_link`). */
     public const FORM_PROFILE = 'short_link';
+
+    /**
+     * @param string $instanceSettingsInterface the interface that proves nowo-tech/instance-settings-bundle is installed
+     */
+    public function __construct(private readonly string $instanceSettingsInterface = InstanceSettingsInterface::class)
+    {
+    }
 
     /**
      * The extension alias, `nowo_short_link`.
@@ -230,7 +246,7 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
      */
     public function load(array $configs, ContainerBuilder $container): void
     {
-        /** @var array{public_base_url: string|null, redirect: array{path_prefix: string, status: int, not_found_template: string, rate_limit: array{enabled: bool, cache_pool: string, ipv6_prefix: int, misses: array{limit: int, interval: string}, hits: array{limit: int, interval: string}, over_limit_hits: string}}, code: array{random_length: int, allow_custom: bool, reserved: list<string>, blocklist: bool, max_attempts: int, quarantine: string|null, custom_code_rate_limit: array{enabled: bool, limit: int, interval: string, limiter: string|null}}, target: array{max_length: int, guard: string, recheck_max_unresolvable_percent: int, recheck_min_sample: int, save_resolve_dns: bool, self_paths: list<string>, own_hosts: list<string>, allow_own_host: bool, denylist: array{hosts: list<string>, provider: string|null}}, tenancy: array{context: string|null}, access: array{provider: string|null, view_role: string, manage_role: string, enforce_in_manager: bool}, quota: array{provider: string|null, default_limit: int|null, counted_kinds: list<string>, lock_timeout: int}, kinds: array<string, array{allow_custom_code: bool, show_in_ui: bool, counted: bool}>, ui: array{enabled: bool, path_prefix: string, tenant_route_parameter: string|null, page_size: int, stats_default_days: int, csv_max_days: int, layout_template: string|null}, doctrine: array{entity_manager: string|null, connection: string|null, table_prefix: string, close_open_transaction_at_boundary: bool}, click_log: array{enabled: bool, write: string, store: array{ip_prefix: bool, user_agent_family: bool, referrer_host: bool, country: bool}, ipv4_prefix: int, ipv6_prefix: int, honour_gpc: bool, country_resolver: string|null, retention: string|null, rollup: array{lag_days: int, referrer_top_n: int, retention: string|null}}, conflict_response: array{status: int|null, retry_after: int|null, commit_tracking: string}} $config */
+        /** @var array{public_base_url: string|null, redirect: array{path_prefix: string, status: int, not_found_template: string, rate_limit: array{enabled: bool, cache_pool: string, ipv6_prefix: int, misses: array{limit: int, interval: string}, hits: array{limit: int, interval: string}, over_limit_hits: string}}, code: array{random_length: int, allow_custom: bool, reserved: list<string>, blocklist: bool, max_attempts: int, quarantine: string|null, custom_code_rate_limit: array{enabled: bool, limit: int, interval: string, limiter: string|null}}, target: array{max_length: int, guard: string, recheck_max_unresolvable_percent: int, recheck_min_sample: int, save_resolve_dns: bool, self_paths: list<string>, own_hosts: list<string>, allow_own_host: bool, denylist: array{hosts: list<string>, provider: string|null}}, tenancy: array{context: string|null}, access: array{provider: string|null, view_role: string, manage_role: string, enforce_in_manager: bool}, quota: array{provider: string|null, default_limit: int|null, counted_kinds: list<string>, lock_timeout: int}, kinds: array<string, array{allow_custom_code: bool, show_in_ui: bool, counted: bool}>, ui: array{enabled: bool, path_prefix: string, tenant_route_parameter: string|null, page_size: int, stats_default_days: int, csv_max_days: int, layout_template: string|null}, doctrine: array{entity_manager: string|null, connection: string|null, table_prefix: string, close_open_transaction_at_boundary: bool}, click_log: array{enabled: bool, write: string, store: array{ip_prefix: bool, user_agent_family: bool, referrer_host: bool, country: bool}, ipv4_prefix: int, ipv6_prefix: int, honour_gpc: bool, country_resolver: string|null, retention: string|null, rollup: array{lag_days: int, referrer_top_n: int, retention: string|null}}, conflict_response: array{status: int|null, retry_after: int|null, commit_tracking: string}, runtime_settings: array{source: string}} $config */
         $config = $this->processConfiguration(new Configuration(), $configs);
         $this->assertPlaceholders($container, $config);
         $container->setParameter(self::ALIAS . '.redirect_path_prefix', $config['redirect']['path_prefix']);
@@ -282,6 +298,8 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
             throw new LogicException('nowo_short_link.tenancy.context is set but access.provider is not: the default role-based access grants a role in every tenant. Set access.provider to an access port that checks the tenant.');
         }
 
+        $this->registerSettings($container, $config);
+
         // Ports (public aliases: hosts replace them through configuration or decorate them).
         $this->port($container, ShortLinkTenantContextInterface::class, $config['tenancy']['context'], new Definition(SingleTenantContext::class));
         $this->port($container, ShortLinkAccessInterface::class, $config['access']['provider'], (new Definition(RoleBasedAccess::class))->setArguments([
@@ -290,7 +308,7 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
             $config['access']['view_role'],
             $config['access']['manage_role'],
         ]));
-        $this->port($container, ShortLinkQuotaInterface::class, $config['quota']['provider'], (new Definition(ConfigQuota::class))->setArguments([$config['quota']['default_limit']]));
+        $this->port($container, ShortLinkQuotaInterface::class, $config['quota']['provider'], (new Definition(ConfigQuota::class))->setArguments([new Reference(ShortLinkConfigProviderInterface::class)]));
         $this->port($container, TargetDenylistInterface::class, $config['target']['denylist']['provider'], (new Definition(ConfigDenylist::class))->setArguments([$config['target']['denylist']['hosts']]));
         $this->port($container, ReservedCodeProviderInterface::class, null, (new Definition(ConfigReservedCodes::class))->setArguments([$config['code']['reserved']]));
         $this->port($container, CodeBlocklistInterface::class, null, new Definition(BuiltInCodeBlocklist::class));
@@ -370,10 +388,44 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
     }
 
     /**
+     * REQ-RUNTIME-004: the port that serves the runtime settings. The configured provider always exists; the Instance
+     * Settings provider and its section only with `runtime_settings.source: instance_settings`.
+     *
+     * @param array{quota: array{default_limit: int|null}, ui: array{page_size: int, stats_default_days: int, csv_max_days: int}, click_log: array{retention: string|null, rollup: array{lag_days: int, retention: string|null}}, runtime_settings: array{source: string}} $config
+     */
+    private function registerSettings(ContainerBuilder $container, array $config): void
+    {
+        $container->register(ConfiguredShortLinkConfigProvider::class, ConfiguredShortLinkConfigProvider::class)->setArguments([
+            $config['quota']['default_limit'],
+            $config['click_log']['retention'],
+            $config['ui']['page_size'],
+            $config['ui']['stats_default_days'],
+            $config['ui']['csv_max_days'],
+        ]);
+        $provider = ConfiguredShortLinkConfigProvider::class;
+        if ($config['runtime_settings']['source'] === 'instance_settings') {
+            if (!interface_exists($this->instanceSettingsInterface)) {
+                throw new InvalidConfigurationException('nowo_short_link.runtime_settings.source is "instance_settings", but nowo-tech/instance-settings-bundle is not installed. Install and enable it, or use source "config".');
+            }
+            $container->register(InstanceSettingsShortLinkConfigProvider::class, InstanceSettingsShortLinkConfigProvider::class)->setArguments([
+                new Reference(InstanceSettingsInterface::class),
+                new Reference(ConfiguredShortLinkConfigProvider::class),
+                new Reference(TransientFailureDetectorInterface::class),
+                new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+            ]);
+            $container->register(ShortLinkRuntimeSettingsSection::class, ShortLinkRuntimeSettingsSection::class)
+                ->setArguments([$config['click_log']['rollup']['lag_days'], $config['click_log']['rollup']['retention']])
+                ->addTag(NowoInstanceSettingsBundle::SECTION_TAG);
+            $provider = InstanceSettingsShortLinkConfigProvider::class;
+        }
+        $container->setAlias(ShortLinkConfigProviderInterface::class, $provider)->setPublic(true);
+    }
+
+    /**
      * S4: the management UI. The route loader always exists (an import of the UI routes adds nothing while the UI is
      * disabled); the controller and its forms only with `ui.enabled`.
      *
-     * @param array{code: array{allow_custom: bool}, kinds: array<string, array{allow_custom_code: bool, show_in_ui: bool, counted: bool}>, ui: array{enabled: bool, path_prefix: string, tenant_route_parameter: string|null, page_size: int, stats_default_days: int, csv_max_days: int, layout_template: string|null}} $config
+     * @param array{code: array{allow_custom: bool}, kinds: array<string, array{allow_custom_code: bool, show_in_ui: bool, counted: bool}>, ui: array{enabled: bool, path_prefix: string, tenant_route_parameter: string|null, layout_template: string|null}} $config
      */
     private function registerUi(ContainerBuilder $container, array $config): void
     {
@@ -400,34 +452,35 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
             ->setPublic(true)
             ->addTag('controller.service_arguments')
             ->setArguments([
-                '$manager'          => new Reference(ShortLinkManagerInterface::class),
-                '$stats'            => new Reference(ShortLinkStatsReaderInterface::class),
-                '$tenants'          => new Reference(ShortLinkTenantContextInterface::class),
-                '$access'           => new Reference(ShortLinkAccessInterface::class),
-                '$quota'            => new Reference(QuotaReader::class),
-                '$forms'            => new Reference('form.factory'),
-                '$twig'             => new Reference('twig'),
-                '$router'           => new Reference('router'),
-                '$translator'       => new Reference('translator'),
-                '$customCodes'      => $config['code']['allow_custom'] && $config['kinds']['manual']['allow_custom_code'],
-                '$tenantParameter'  => $ui['tenant_route_parameter'],
-                '$pageSize'         => $ui['page_size'],
-                '$statsDefaultDays' => $ui['stats_default_days'],
-                '$csvMaxDays'       => $ui['csv_max_days'],
-                '$layout'           => $ui['layout_template'],
-                '$clock'            => new Reference('clock', ContainerInterface::NULL_ON_INVALID_REFERENCE),
-                '$listedKinds'      => array_keys(array_filter($config['kinds'], static fn (array $flags): bool => $flags['show_in_ui'])),
+                '$manager'         => new Reference(ShortLinkManagerInterface::class),
+                '$stats'           => new Reference(ShortLinkStatsReaderInterface::class),
+                '$tenants'         => new Reference(ShortLinkTenantContextInterface::class),
+                '$access'          => new Reference(ShortLinkAccessInterface::class),
+                '$quota'           => new Reference(QuotaReader::class),
+                '$forms'           => new Reference('form.factory'),
+                '$twig'            => new Reference('twig'),
+                '$router'          => new Reference('router'),
+                '$translator'      => new Reference('translator'),
+                '$dialogs'         => new Reference(RemoteDialogResponder::class),
+                '$settings'        => new Reference(ShortLinkConfigProviderInterface::class),
+                '$customCodes'     => $config['code']['allow_custom'] && $config['kinds']['manual']['allow_custom_code'],
+                '$tenantParameter' => $ui['tenant_route_parameter'],
+                '$layout'          => $ui['layout_template'],
+                '$clock'           => new Reference('clock', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                '$listedKinds'     => array_keys(array_filter($config['kinds'], static fn (array $flags): bool => $flags['show_in_ui'])),
             ]);
     }
 
     /**
      * S3: statistics, retention commands, recheck, GDPR erasure, usage counts and source retention.
      *
-     * @param array{code: array{quarantine: string|null}, target: array{recheck_max_unresolvable_percent: int, recheck_min_sample: int}, click_log: array{retention: string|null, rollup: array{lag_days: int, referrer_top_n: int, retention: string|null}}, doctrine: array{entity_manager: string|null, connection: string|null, table_prefix: string}} $config
+     * @param array{code: array{quarantine: string|null}, target: array{recheck_max_unresolvable_percent: int, recheck_min_sample: int}, click_log: array{rollup: array{lag_days: int, referrer_top_n: int, retention: string|null}}, doctrine: array{entity_manager: string|null, connection: string|null, table_prefix: string}} $config
      */
     private function registerStats(ContainerBuilder $container, array $config): void
     {
-        $clock = new Reference('clock', ContainerInterface::NULL_ON_INVALID_REFERENCE);
+        $clock    = new Reference('clock', ContainerInterface::NULL_ON_INVALID_REFERENCE);
+        $settings = new Reference(ShortLinkConfigProviderInterface::class);
+        $rollup   = $config['click_log']['rollup'];
         $container->register(ClickTables::class, ClickTables::class)
             ->setArguments([new Reference('doctrine'), $config['doctrine']['connection'], $config['doctrine']['entity_manager'], $config['doctrine']['table_prefix']]);
         $container->register(DbalClickMaintenance::class, DbalClickMaintenance::class)->setArguments([new Reference(ClickTables::class), new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE)]);
@@ -441,9 +494,9 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
         $container->setAlias(ShortLinkRetentionInterface::class, DbalSourceRetention::class)->setPublic(true);
 
         $container->register(RollupCommand::class, RollupCommand::class)->setAutoconfigured(true)->setPublic(true)
-            ->setArguments([new Reference(DbalClickMaintenance::class), $config['click_log']['rollup']['lag_days'], $config['click_log']['rollup']['referrer_top_n'], $clock, $config['click_log']['retention'], new Reference('lock.factory', ContainerInterface::NULL_ON_INVALID_REFERENCE)]);
+            ->setArguments([new Reference(DbalClickMaintenance::class), $settings, $rollup['lag_days'], $rollup['referrer_top_n'], $clock, $rollup['retention'], new Reference('lock.factory', ContainerInterface::NULL_ON_INVALID_REFERENCE)]);
         $container->register(PurgeCommand::class, PurgeCommand::class)->setAutoconfigured(true)->setPublic(true)
-            ->setArguments([new Reference(DbalClickMaintenance::class), $config['click_log']['retention'], $config['code']['quarantine'], $config['click_log']['rollup']['retention'], $clock]);
+            ->setArguments([new Reference(DbalClickMaintenance::class), $settings, $rollup['lag_days'], $config['code']['quarantine'], $rollup['retention'], $clock]);
         $container->register(RecheckCommand::class, RecheckCommand::class)->setAutoconfigured(true)->setPublic(true)
             ->setArguments([new Reference(ShortLinkStoreInterface::class), new Reference(TargetGuardInterface::class), new Reference('event_dispatcher'), $clock, $config['target']['recheck_max_unresolvable_percent'], new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE), $config['target']['recheck_min_sample']]);
     }

@@ -1,0 +1,91 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ShortLinkBundle\Settings;
+
+use DateInterval;
+use DateTimeImmutable;
+use DateTimeZone;
+
+use function is_string;
+use function preg_match;
+
+/**
+ * How long raw clicks are kept (`click_log.retention`): an ISO 8601 duration, or null = keep. It is the only runtime
+ * setting that deletes data, so a value that cannot be used is never replaced by another one: {@see self::problem()}
+ * says why, and the purge then deletes nothing (REQ-RUNTIME-004 rule 9). The configuration tree applies the same rule to
+ * literal values when the container is built.
+ */
+final readonly class ClickRetention
+{
+    /** ISO 8601 durations that `DateInterval` accepts (`P90D`, `P1Y`, `PT12H`). */
+    public const PATTERN = '/^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$/D';
+
+    /** Longest duration, a little over 1000 years: a longer one overflows the dates of the databases. */
+    public const MAX_SECONDS = 1000 * 366 * self::DAY;
+
+    private const DAY = 86400;
+
+    /**
+     * @param string|null $duration the duration as configured or stored, not validated here; null = keep raw clicks
+     * @param bool $readable false = the value could not be read ({@see self::unreadable()})
+     */
+    public function __construct(public ?string $duration = 'P90D', private bool $readable = true)
+    {
+    }
+
+    /**
+     * A retention whose stored value could not be read: it always has a problem, so nothing is deleted.
+     */
+    public static function unreadable(): self
+    {
+        return new self(null, false);
+    }
+
+    /**
+     * Why this retention cannot be applied, or null. Raw clicks must outlive the days the rollup recomputes
+     * (`lag_days` + 1), and rollups must outlive raw clicks.
+     *
+     * @param int $lagDays `click_log.rollup.lag_days`
+     * @param string|null $rollupRetention `click_log.rollup.retention`
+     */
+    public function problem(int $lagDays, ?string $rollupRetention): ?string
+    {
+        if (!$this->readable) {
+            return 'click_log.retention could not be read.';
+        }
+        foreach (['click_log.retention' => $this->duration, 'click_log.rollup.retention' => $rollupRetention] as $path => $duration) {
+            if ($duration !== null && (!self::isDuration($duration) || preg_match('/\d{10}/', $duration) === 1 || self::seconds($duration) > self::MAX_SECONDS)) {
+                return $path . ' must be an ISO 8601 duration such as "P90D", at most 1000 years.';
+            }
+        }
+        $raw = $this->duration === null ? null : self::seconds($this->duration);
+        if ($raw !== null && $raw < ($lagDays + 1) * self::DAY) {
+            return 'click_log.retention must keep raw clicks at least click_log.rollup.lag_days + 1 days, or a recomputed day loses its clicks.';
+        }
+        if ($rollupRetention !== null && ($raw === null || self::seconds($rollupRetention) < $raw)) {
+            return 'click_log.rollup.retention must be at least click_log.retention (rollups outlive raw clicks).';
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether a value is an ISO 8601 duration that `DateInterval` accepts.
+     */
+    public static function isDuration(mixed $value): bool
+    {
+        return is_string($value) && preg_match(self::PATTERN, $value) === 1;
+    }
+
+    /**
+     * Length of an ISO 8601 duration in seconds, from a fixed reference date.
+     */
+    public static function seconds(string $duration): int
+    {
+        $start = new DateTimeImmutable('2000-01-01 00:00:00', new DateTimeZone('UTC'));
+
+        return $start->add(new DateInterval($duration))->getTimestamp() - $start->getTimestamp();
+    }
+}

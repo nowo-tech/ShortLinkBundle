@@ -15,7 +15,8 @@
 - DoctrineBundle with the ORM (`doctrine/orm` ^3.7, `doctrine/dbal` ^4; 0.6.0 dropped DBAL 3).
 - `nowo-tech/ui-kit-bundle` ^2.49, `nowo-tech/form-kit-bundle` ^2.22 and `nowo-tech/outbound-url-guard-bundle` ^1.5
   (installed with the package; the UI stays off until `ui.enabled: true`).
-- Optional: `symfony/messenger` (click write mode `messenger`), `symfony/lock` (exact plan limits under concurrency).
+- Optional: `symfony/messenger` (click write mode `messenger`), `symfony/lock` (exact plan limits under concurrency),
+  `nowo-tech/instance-settings-bundle` ^1.25 (runtime settings from the database).
 - The package is built slice by slice (S0 today, no tag yet): see [ROADMAP.md](ROADMAP.md) before you depend on it.
 
 ## Install

@@ -57,6 +57,54 @@ test.describe('Short Link demo', () => {
     expect((await follow(request, code)).status()).toBe(404);
   });
 
+  test('create and edit a link in the dialog, without leaving the list', async ({ page }) => {
+    const code = uniqueCode('e2e-dialog');
+    await page.goto('/short-links');
+    const dialog = page.getByTestId('short-link-form-dialog');
+    await expect(dialog).toBeHidden();
+    await page.getByTestId('short-link-create').click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'New short link' })).toBeVisible();
+
+    // A refused target keeps the dialog open, with the error and what was typed.
+    await dialog.getByLabel('Target URL').fill('http://192.168.1.1/admin');
+    await dialog.getByLabel('Custom code').fill(code);
+    await dialog.getByTestId('short-link-dialog-submit').click();
+    await expect(dialog.getByText('The target must not point to a private or local address.')).toBeVisible();
+    await expect(dialog.getByLabel('Target URL')).toHaveValue('http://192.168.1.1/admin');
+    await expect(dialog.getByLabel('Target URL')).toBeFocused();
+    await expect(page).toHaveURL(/\/short-links$/);
+
+    await dialog.getByLabel('Target URL').fill('https://example.com/e2e-dialog');
+    await dialog.getByTestId('short-link-dialog-submit').click();
+    const flashes = page.getByTestId('demo-platform-flashes').locator('.nowo-ui-flash');
+    await expect(flashes.filter({ hasText: `Short link ${code} created.` })).toBeVisible();
+
+    await page.getByTestId(`short-link-edit-${code}`).click();
+    await expect(dialog.getByRole('heading', { name: `Edit ${code}` })).toBeVisible();
+    await expect(dialog.getByLabel('Target URL')).toHaveValue('https://example.com/e2e-dialog');
+    await dialog.getByLabel('Title').fill('Edited in the dialog');
+    await dialog.getByTestId('short-link-dialog-submit').click();
+    await expect(flashes.filter({ hasText: `Short link ${code} saved.` })).toBeVisible();
+    await expect(page.locator('tr', { has: page.getByTestId(`short-link-state-${code}`) })).toContainText('Edited in the dialog');
+
+    // Cancel closes the dialog and gives the focus back to the link that opened it.
+    await page.getByTestId(`short-link-edit-${code}`).click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId(`short-link-edit-${code}`)).toBeFocused();
+  });
+
+  test('without JavaScript the create link opens the page', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
+    const page = await context.newPage();
+    await page.goto('/short-links');
+    await page.getByTestId('short-link-create').click();
+    await expect(page).toHaveURL(/\/short-links\/new$/);
+    await expect(page.getByLabel('Target URL')).toBeVisible();
+    await context.close();
+  });
+
   test('a taken custom code and a private target are refused with field errors', async ({ page }) => {
     const code = uniqueCode('e2e-taken');
     await createLink(page, 'https://example.com/e2e-first', 'E2E first', code);

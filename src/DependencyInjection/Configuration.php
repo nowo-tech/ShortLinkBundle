@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace Nowo\ShortLinkBundle\DependencyInjection;
 
-use DateInterval;
-use DateTimeImmutable;
-use DateTimeZone;
 use Nowo\ShortLinkBundle\Domain\Model\PublicBaseUrl;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponsePolicy;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
@@ -97,6 +96,14 @@ final class Configuration implements ConfigurationInterface
                 ->append($this->ui())
                 ->append($this->doctrine())
                 ->append($this->conflictResponse())
+                ->arrayNode('runtime_settings')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->enumNode('source')->values(['config', 'instance_settings'])->defaultValue('config')
+                            ->info('Where the runtime settings (ShortLinkSettings) come from: config = this configuration; instance_settings = the "short_link" section of nowo-tech/instance-settings-bundle, an empty field keeps the value configured here')
+                        ->end()
+                    ->end()
+                ->end()
             ->end()
             ->validate()
                 ->ifTrue(static function (array $config): bool {
@@ -135,8 +142,8 @@ final class Configuration implements ConfigurationInterface
     }
 
     /**
-     * Why the retention settings would lose rolled clicks, or null (audit NY M3): raw clicks must outlive the days the
-     * rollup recomputes (`lag_days` + 1), and rollups must outlive raw clicks.
+     * Why the literal retention settings would lose rolled clicks, or null (audit NY M3; the rule is
+     * {@see ClickRetention::problem()}, which the commands apply again to the values in force).
      */
     public static function retentionProblem(?string $retention, int $lagDays, ?string $rollupRetention): ?string
     {
@@ -144,25 +151,8 @@ final class Configuration implements ConfigurationInterface
         if (($retention !== null && !ConfigNodes::isDuration($retention)) || ($rollupRetention !== null && !ConfigNodes::isDuration($rollupRetention))) {
             return null;
         }
-        $raw = $retention === null ? null : self::seconds($retention);
-        if ($raw !== null && $raw < ($lagDays + 1) * 86400) {
-            return 'click_log.retention must keep raw clicks at least click_log.rollup.lag_days + 1 days, or a recomputed day loses its clicks.';
-        }
-        if ($rollupRetention !== null && ($raw === null || self::seconds($rollupRetention) < $raw)) {
-            return 'click_log.rollup.retention must be at least click_log.retention (rollups outlive raw clicks).';
-        }
 
-        return null;
-    }
-
-    /**
-     * Length of an ISO 8601 duration in seconds, from a fixed reference date.
-     */
-    public static function seconds(string $duration): int
-    {
-        $start = new DateTimeImmutable('2000-01-01 00:00:00', new DateTimeZone('UTC'));
-
-        return $start->add(new DateInterval($duration))->getTimestamp() - $start->getTimestamp();
+        return (new ClickRetention($retention))->problem($lagDays, $rollupRetention);
     }
 
     /**
@@ -409,9 +399,9 @@ final class Configuration implements ConfigurationInterface
                         ->thenInvalid('Expected a route parameter name such as "uuid", got %s.')
                     ->end()
                 ->end()
-                ->integerNode('page_size')->defaultValue(25)->min(10)->max(100)->end()
-                ->integerNode('stats_default_days')->defaultValue(30)->min(1)->max(366)->end()
-                ->integerNode('csv_max_days')->defaultValue(366)->min(1)->max(366)->end()
+                ->integerNode('page_size')->defaultValue(25)->min(ShortLinkConfig::MIN_PAGE_SIZE)->max(ShortLinkConfig::MAX_PAGE_SIZE)->end()
+                ->integerNode('stats_default_days')->defaultValue(30)->min(1)->max(ShortLinkConfig::MAX_DAYS)->end()
+                ->integerNode('csv_max_days')->defaultValue(ShortLinkConfig::MAX_DAYS)->min(1)->max(ShortLinkConfig::MAX_DAYS)->end()
                 ->scalarNode('layout_template')->defaultNull()
                     ->info('Layout of the UI pages (REQ-UI-003); null = the UiKit admin layout (nowo_ui_kit.layouts.admin)')
                 ->end()

@@ -24,6 +24,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime settings from the database** (opt-in, REQ-RUNTIME-004): `runtime_settings.source: instance_settings` serves
+  the plan limit, the click retention, the page size, the default statistics range and the longest CSV export from a
+  `short_link` section of InstanceSettingsBundle (^1.25); an empty field keeps the configured value. The bundle reads
+  them through the new port `Settings\ShortLinkConfigProviderInterface` on every use, so a change applies to the next
+  request without a rebuild, also in FrankenPHP worker mode. Without the option nothing changes.
+- `Settings\ShortLinkSettings::settings()` and the table "All settings" in CONFIGURATION.md: every setting with its type,
+  default and the reason why it may or may not come from the database.
+- **Create and edit open in a dialog** (UiKit remote form dialog) from the list and the statistics page. The pages stay,
+  for browsers without JavaScript and for new tabs. New templates `ui/_form_fragment.html.twig`,
+  `ui/_form_dialog.html.twig` and `ui/_quota_full.html.twig`, and the block `nowo_short_link_form_dialog`.
+
+### Changed
+
+- The create page answers **409** instead of 422 when the custom code is not available or the plan was filled meanwhile,
+  and 409 instead of 200 when a form is posted with the plan already full. The body is the same page. The dialog gets 422.
+- `nowo:short-link:purge` checks `click_log.retention` against `rollup.lag_days` and `rollup.retention` on every run, not
+  only when the container is built: a value that cannot be applied (for example from an environment variable) deletes
+  nothing, prints the reason and exits with 1. `nowo:short-link:rollup` then recomputes no day.
+- `click_log.retention` and `click_log.rollup.retention` longer than 1000 years are refused.
+- `nowo-tech/transaction-doctrine` ^1.8.1 (was ^1.6).
+
+### Fixed
+
+- With UiKit 2.81 or newer the create and edit pages printed the errors of the whole form twice.
+
 ## [1.2.0] - 2026-12-14
 
 ### Fixed

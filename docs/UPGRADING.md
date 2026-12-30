@@ -23,6 +23,34 @@
 
 ## Unreleased
 
+From **1.2.0**:
+
+```bash
+composer update nowo-tech/short-link-bundle --with-dependencies
+```
+
+No migration. No configuration change is needed: without `runtime_settings.source: instance_settings` every setting
+keeps coming from your configuration.
+
+- **Status codes of the create page.** A custom code that is not available and a full plan answer 409 instead of 422 (and
+  instead of 200 when the plan was already full). Check functional tests and monitoring that expect 422 there.
+- **Schedulers.** `nowo:short-link:purge` now exits with 1, and deletes nothing, when `click_log.retention` is shorter
+  than `click_log.rollup.lag_days` + 1 days or longer than `click_log.rollup.retention`. The container already refused
+  such literal values; a value from an environment variable used to be applied.
+- **Environment variables.** The configured settings are resolved together: an `%env()%` in `click_log.retention` is now
+  resolved in web requests too, so the variable must exist there as well as on the command line.
+- **Template overrides.**
+  - A full copy of `ui/list.html.twig` or `ui/stats.html.twig` keeps working: the links open the pages. Add the block
+    `nowo_short_link_form_dialog` to get the dialog.
+  - `ui/form.html.twig` no longer calls `parent()` for the fields. A template that overrides only
+    `nowo_short_link_form_errors` or `nowo_short_link_quota_full` is not affected; see [TEMPLATES.md](TEMPLATES.md#create--edit-dialog)
+    for the same state in the dialog.
+- **Constructors** (not covered by the compatibility promise, listed for hosts that build these classes themselves):
+  `ConfigQuota`, `PurgeCommand`, `RollupCommand` and `ShortLinkUiController` take `ShortLinkConfigProviderInterface`
+  instead of values, and the controller also takes UiKit's `RemoteDialogResponder`. `Configuration::seconds()` moved to
+  `ClickRetention::seconds()`.
+- `nowo-tech/instance-settings-bundle` older than 1.25 conflicts with this version.
+
 ## To 1.2.0
 
 From **1.1.1**:

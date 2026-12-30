@@ -132,6 +132,7 @@ listener commits, or a console application or a Messenger worker runs inside a t
 | `ShortLinkTenantContextInterface` | single tenant `default` | `tenancy.context` |
 | `ShortLinkAccessInterface` | `access.view_role` / `access.manage_role` (anonymous denied) | `access.provider` |
 | `ShortLinkQuotaInterface` | `quota.default_limit` | `quota.provider` |
+| `ShortLinkConfigProviderInterface` (`Nowo\ShortLinkBundle\Settings`) | this configuration | `runtime_settings.source`, or alias it ([CONFIGURATION.md](CONFIGURATION.md#settings-from-the-database)) |
 | `TargetDenylistInterface` | `target.denylist.hosts` | `target.denylist.provider` |
 | `TargetGuardInterface` | self chain + OutboundUrlGuard + denylist | `target.guard: <service id>`; `target.allow_own_host: true` puts the own-origin check in front of either |
 | `ReservedCodeProviderInterface`, `CodeBlocklistInterface`, `ShortLinkIdGeneratorInterface`, `TenantLockInterface` | built in | decorate the alias |
@@ -228,7 +229,7 @@ Schedule them daily (the bundle ships no scheduler), in this order:
 | Command | Does |
 | --- | --- |
 | `nowo:short-link:rollup [--max-days=400]` | Rolls raw clicks into the daily table (the last `rollup.lag_days` days again); idempotent. With symfony/lock runs are serialised (TTL 3600 s); the default `flock` store does that on one host only: use a shared lock store for a multi-host schedule |
-| `nowo:short-link:purge` | Deletes raw clicks of rolled days older than `click_log.retention`, rollups older than `click_log.rollup.retention`, tombstones older than `code.quarantine` |
+| `nowo:short-link:purge` | Deletes raw clicks of rolled days older than `click_log.retention`, rollups older than `click_log.rollup.retention`, tombstones older than `code.quarantine`. A `click_log.retention` that cannot be applied ([why](CONFIGURATION.md#settings-from-the-database)) deletes nothing at all: the reason is printed and the exit code is 1 |
 | `nowo:short-link:recheck [--batch=500] [--dry-run]` | Re-runs the save guard (DNS included) over active links; refused ones are disabled (`recheck_refused`) with `ShortLinkStateChangedEvent` + `ShortLinkTargetRefusedEvent`, only if still unchanged. Unresolvable targets are skipped with a warning; once `target.recheck_min_sample` links were checked, more than `target.recheck_max_unresolvable_percent` of all checked targets unresolvable aborts the run (exit 1; `0` = on any), after the batch's other refusals were applied |
 
 ## Personal data (GDPR)
@@ -323,7 +324,22 @@ nowo_short_link_ui:
 - Links of kinds with `show_in_ui: false` (e-mail links) are neither listed nor reachable by id: every page and action
   answers 404 for them.
 - The search matches the code, title and target host case-insensitively (on SQLite only ASCII letters fold).
-- The list reads at most 4 queries per page (links, then the 30-day click totals); the clicks column counts people,
+- **Create and edit open in a dialog** (UiKit's remote form dialog) from the list and the statistics page. The links
+  stay plain links: without JavaScript, or in a new tab, they open the page. Both ways use the same two URLs and the
+  same checks; only the answer differs, by the request header `X-Nowo-Dialog`:
+
+  | Answer | Page | Dialog |
+  | --- | --- | --- |
+  | The form | 200, the page | 200, the form alone |
+  | A field, target or CSRF error, too many custom codes | 422 | 422, the form alone |
+  | A domain conflict: the code is not available, the plan is full | 409 | 422, the form alone (the script shows only 200 and 422) |
+  | Saved | 303 to the list | 204 with the list in `X-Nowo-Redirect` |
+
+  These 409 answers carry no `X-Conflict-Code`: repeating the request does not help. A lock conflict still answers 409
+  with `CONFLICT_001` / `CONFLICT_002` in both ways ([CONCURRENCY.md](CONCURRENCY.md)); the dialog then keeps what was
+  typed and says that saving failed.
+- The list reads at most 4 queries per page (links, then the 30-day click totals), and one more with
+  `runtime_settings.source: instance_settings`; the clicks column counts people,
   machine traffic is in the cell title.
 - Pages, blocks and view models: [TEMPLATES.md](TEMPLATES.md). Translations: domain `NowoShortLinkBundle` (en, es,
   fr, it, pt, de, nl); add `ui.kind.<kind>` for your own kinds.

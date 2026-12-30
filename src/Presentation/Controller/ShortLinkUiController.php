@@ -41,6 +41,9 @@ use Nowo\ShortLinkBundle\Presentation\Form\StatsRangeType;
 use Nowo\ShortLinkBundle\Presentation\Routing\UiRouteLoader;
 use Nowo\ShortLinkBundle\Presentation\View\DailyChart;
 use Nowo\ShortLinkBundle\Presentation\View\ShortLinkPages;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
+use Nowo\UiKitBundle\Dialog\RemoteDialogResponder;
+use Nowo\UiKitBundle\View\FormPage;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormFactoryInterface;
@@ -74,7 +77,9 @@ use function trim;
  * resolves the tenant through the tenant-context port (none → 404) and checks the access port: `View` for the pages,
  * `Manage` for every change. Lookups by id are scoped by the tenant, so another tenant's id answers 404, never 403.
  * State changes are POST with a CSRF token per action; the forms never map `system` or `kind` (the UI creates `manual`
- * links). Stateless (worker mode): every value comes from the request and the ports; nothing is kept between requests.
+ * links). Create and edit have one URL and two answers: the page, or the form alone for a dialog request
+ * ({@see RemoteDialogResponder}). Stateless (worker mode): every value comes from the request and the ports; nothing is
+ * kept between requests.
  */
 final readonly class ShortLinkUiController
 {
@@ -90,10 +95,8 @@ final readonly class ShortLinkUiController
     private const DOMAIN = TranslationDomain::NAME;
 
     /**
+     * @param ShortLinkConfigProviderInterface $settings page size, default statistics range and CSV bound, read per request
      * @param string|null $tenantParameter `ui.tenant_route_parameter`: host route parameter kept in every UI link
-     * @param int $pageSize `ui.page_size`
-     * @param int $statsDefaultDays `ui.stats_default_days`
-     * @param int $csvMaxDays `ui.csv_max_days`
      * @param string|null $layout `ui.layout_template`
      * @param list<string> $listedKinds kinds with `show_in_ui: true`: a link of another kind answers 404 (audit NY-S4 L1)
      */
@@ -107,11 +110,10 @@ final readonly class ShortLinkUiController
         private Environment $twig,
         private UrlGeneratorInterface $router,
         private TranslatorInterface $translator,
+        private RemoteDialogResponder $dialogs,
+        private ShortLinkConfigProviderInterface $settings,
         private bool $customCodes = true,
         private ?string $tenantParameter = null,
-        private int $pageSize = 25,
-        private int $statsDefaultDays = 30,
-        private int $csvMaxDays = 366,
         private ?string $layout = null,
         private ?ClockInterface $clock = null,
         private array $listedKinds = [LinkKind::MANUAL],
@@ -135,7 +137,7 @@ final readonly class ShortLinkUiController
         }
         $after = $this->id($this->text($request->query->get('after')) ?? '', false);
         try {
-            $query = new ShortLinkListQuery(state: $state, search: $search === null ? null : mb_substr($search, 0, 100), limit: $this->pageSize, after: $after, system: false);
+            $query = new ShortLinkListQuery(state: $state, search: $search === null ? null : mb_substr($search, 0, 100), limit: $this->settings->current()->pageSize, after: $after, system: false);
             $page  = $this->manager->list($tenant, $query);
         } catch (DomainAccessDenied $exception) {
             throw $this->denied($exception);
@@ -149,18 +151,20 @@ final readonly class ShortLinkUiController
                 $keep[$key] = $value;
             }
         }
-        $pages = $this->pages($request);
+        $pages  = $this->pages($request);
+        $manage = $this->canManage($tenant);
 
         return $this->render('@NowoShortLinkBundle/ui/list.html.twig', [
-            'page'       => $pages->list($page->items, $totals, $filters->createView(), $keep !== [], $this->canManage($tenant) ? $this->actionForms() : null),
-            'next_href'  => $page->next instanceof ShortLinkId ? $this->url($request, 'nowo_short_link_index', $keep + ['after' => $page->next->value]) : null,
-            'first_href' => $after instanceof ShortLinkId ? $this->url($request, 'nowo_short_link_index', $keep) : null,
+            'page'        => $pages->list($page->items, $totals, $filters->createView(), $keep !== [], $manage ? $this->actionForms() : null),
+            'next_href'   => $page->next instanceof ShortLinkId ? $this->url($request, 'nowo_short_link_index', $keep + ['after' => $page->next->value]) : null,
+            'first_href'  => $after instanceof ShortLinkId ? $this->url($request, 'nowo_short_link_index', $keep) : null,
+            'form_dialog' => $manage ? ShortLinkPages::FORM_DIALOG : null,
         ]);
     }
 
     /**
      * Create form (target, optional custom code, title, expiry). Over the plan limit the form is replaced by the
-     * quota message.
+     * quota message. A code that is not available and a full plan are domain conflicts ({@see self::conflictStatus()}).
      */
     #[Route('/new', name: 'nowo_short_link_new', methods: ['GET', 'POST'])]
     public function create(Request $request): Response
@@ -170,10 +174,11 @@ final readonly class ShortLinkUiController
         $quota  = $this->quota->usage($tenant, $kind);
         $pages  = $this->pages($request);
         if ($quota instanceof QuotaUsage && $quota->isFull()) {
-            return $this->render('@NowoShortLinkBundle/ui/form.html.twig', ['page' => $pages->form(null, null, $quota), 'quota' => $quota]);
+            return $this->form($request, $pages->form(null, null, $quota), $quota, $request->isMethod('POST') ? $this->conflictStatus($request) : Response::HTTP_OK);
         }
         $form = $this->forms->create(ShortLinkType::class, null, ['custom_code' => $this->customCodes]);
         $form->handleRequest($request);
+        $status = $form->isSubmitted() ? Response::HTTP_UNPROCESSABLE_ENTITY : Response::HTTP_OK;
         if ($form->isSubmitted() && $form->isValid()) {
             /** @var array{target: string|null, customCode?: string|null, title: string|null, expiresAt: DateTimeImmutable|null} $data */
             $data = $form->getData();
@@ -184,15 +189,17 @@ final readonly class ShortLinkUiController
                     $link = $this->manager->create($tenant, new CreateShortLink((string) $data['target'], $code, $data['title'], $data['expiresAt'], $kind, system: false));
                     $this->flash($request, 'success', 'ui.flash.created', ['%code%' => $link->code->value]);
 
-                    return $this->redirect($request, 'nowo_short_link_index');
+                    return $this->saved($request);
                 } catch (DomainAccessDenied $exception) {
                     throw $this->denied($exception);
                 } catch (CodeAttemptsExceededException) {
                     $this->fieldError($form, 'customCode', 'ui.error.code_attempts');
                 } catch (CodeTakenException) {
                     $this->fieldError($form, 'customCode', 'ui.error.code_unavailable');
+                    $status = $this->conflictStatus($request);
                 } catch (QuotaExceededException) {
                     $this->formError($form, 'ui.error.quota');
+                    $status = $this->conflictStatus($request);
                 } catch (TargetRefusedException $exception) {
                     $this->fieldError($form, 'target', 'ui.error.target.' . $exception->refusal->value);
                 } catch (InvalidShortLinkArgumentException) {
@@ -201,7 +208,7 @@ final readonly class ShortLinkUiController
             }
         }
 
-        return $this->render('@NowoShortLinkBundle/ui/form.html.twig', ['page' => $pages->form($form->createView(), null, $quota), 'quota' => $quota], $form->isSubmitted() ? Response::HTTP_UNPROCESSABLE_ENTITY : Response::HTTP_OK);
+        return $this->form($request, $pages->form($form->createView(), null, $quota), $quota, $status);
     }
 
     /**
@@ -226,7 +233,7 @@ final readonly class ShortLinkUiController
                     $this->manager->update($tenant, $link->id, new UpdateShortLink((string) $data['target'], $data['title'], $data['expiresAt'], system: false));
                     $this->flash($request, 'success', 'ui.flash.updated', ['%code%' => $link->code->value]);
 
-                    return $this->redirect($request, 'nowo_short_link_index');
+                    return $this->saved($request);
                 } catch (DomainAccessDenied $exception) {
                     throw $this->denied($exception);
                 } catch (ShortLinkNotFoundException $exception) {
@@ -239,7 +246,7 @@ final readonly class ShortLinkUiController
             }
         }
 
-        return $this->render('@NowoShortLinkBundle/ui/form.html.twig', ['page' => $this->pages($request)->form($form->createView(), $link, null), 'quota' => null], $form->isSubmitted() ? Response::HTTP_UNPROCESSABLE_ENTITY : Response::HTTP_OK);
+        return $this->form($request, $this->pages($request)->form($form->createView(), $link, null), null, $form->isSubmitted() ? Response::HTTP_UNPROCESSABLE_ENTITY : Response::HTTP_OK);
     }
 
     /**
@@ -281,6 +288,7 @@ final readonly class ShortLinkUiController
         $range  = $this->range($request, $form, DateRange::MAX_DAYS);
         $daily  = $this->stats->daily($tenant, $link->id, $range);
         $pages  = $this->pages($request);
+        $manage = $this->canManage($tenant);
         $query  = ['id' => $link->id->value, 'from' => $range->from->format('Y-m-d'), 'to' => $range->to->format('Y-m-d')];
 
         $breakdowns = [];
@@ -298,13 +306,14 @@ final readonly class ShortLinkUiController
         }
 
         return $this->render('@NowoShortLinkBundle/ui/stats.html.twig', [
-            'page'        => $pages->stats($link, $range, $daily, $this->canManage($tenant), $this->url($request, 'nowo_short_link_stats_csv', $query)),
+            'page'        => $pages->stats($link, $range, $daily, $manage, $this->url($request, 'nowo_short_link_stats_csv', $query)),
             'link'        => $link,
             'range_form'  => $form->createView(),
             'presets'     => $presets,
             'chart'       => new DailyChart($daily),
             'daily_table' => $pages->dailyTable($daily),
             'breakdowns'  => $breakdowns,
+            'form_dialog' => $manage ? ShortLinkPages::FORM_DIALOG : null,
         ]);
     }
 
@@ -317,7 +326,7 @@ final readonly class ShortLinkUiController
     {
         $tenant    = $this->tenant(ShortLinkPermission::View);
         $link      = $this->find($tenant, $id);
-        $range     = $this->range($request, $this->forms->createNamed('', StatsRangeType::class), $this->csvMaxDays);
+        $range     = $this->range($request, $this->forms->createNamed('', StatsRangeType::class), $this->settings->current()->csvMaxDays);
         $dimension = $this->text($request->query->get('dimension'));
         $daily     = $dimension === null || $dimension === 'daily' ? $this->stats->daily($tenant, $link->id, $range) : null;
 
@@ -441,7 +450,7 @@ final readonly class ShortLinkUiController
         $from = $form->isSubmitted() && $form->isValid() ? $form->get('from')->getData() : null;
         $to   = $form->isSubmitted() && $form->isValid() ? $form->get('to')->getData() : null;
         if (!$from instanceof DateTimeInterface || !$to instanceof DateTimeInterface || $to < $from) {
-            return DateRange::lastDays($this->statsDefaultDays, $this->now());
+            return DateRange::lastDays($this->settings->current()->statsDefaultDays, $this->now());
         }
         $days = (int) $from->diff($to)->days + 1;
 
@@ -508,7 +517,34 @@ final readonly class ShortLinkUiController
 
     private function pages(Request $request): ShortLinkPages
     {
-        return new ShortLinkPages(fn (string $route, array $params = []): string => $this->url($request, $route, $params), $this->layout);
+        return new ShortLinkPages(fn (string $route, array $params = []): string => $this->url($request, $route, $params), $this->translator, $this->layout);
+    }
+
+    /**
+     * The create / edit form: the page, or the form alone for a dialog request.
+     */
+    private function form(Request $request, FormPage $page, ?QuotaUsage $quota, int $status): Response
+    {
+        $template = $this->dialogs->template('@NowoShortLinkBundle/ui/form.html.twig', '@NowoShortLinkBundle/ui/_form_fragment.html.twig', $request);
+
+        return $this->dialogs->fragment($this->render($template, ['page' => $page, 'quota' => $quota], $status));
+    }
+
+    /**
+     * After a successful create / edit: 303 to the list, or for a dialog request 204 with the list in `X-Nowo-Redirect`.
+     */
+    private function saved(Request $request): Response
+    {
+        return $this->dialogs->redirect($this->url($request, 'nowo_short_link_index'), request: $request);
+    }
+
+    /**
+     * Status of a domain conflict: 409 on the page; 422 in the dialog, whose script shows only 200 and 422 answers
+     * (REQ-UI-001 modals rule 8).
+     */
+    private function conflictStatus(Request $request): int
+    {
+        return $this->dialogs->isDialog($request) ? Response::HTTP_UNPROCESSABLE_ENTITY : Response::HTTP_CONFLICT;
     }
 
     /**

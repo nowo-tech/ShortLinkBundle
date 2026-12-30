@@ -135,3 +135,15 @@ ui:
         preview: "Link preview"
         scanner: "E-mail scanner"
         unknown: "Unknown"
+settings:
+    short_link:
+        label: "Short links"
+        intro: "An empty field keeps the value of the application configuration."
+        quota_default_limit: "Short links per workspace"
+        quota_default_limit_help: "Links each workspace can have. 0 = none can be created."
+        click_log_retention: "Keep raw clicks for"
+        click_log_retention_help: "ISO 8601 duration such as P90D (90 days) or P1Y. Older raw clicks are deleted by the purge; the daily statistics stay."
+        click_log_retention_invalid: "Enter an ISO 8601 duration such as P90D, of at least %days% days and not longer than the daily statistics are kept."
+        page_size: "Links per page"
+        stats_default_days: "Days shown in the statistics"
+        csv_max_days: "Longest CSV export (days)"

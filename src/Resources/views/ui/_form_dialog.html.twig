@@ -1,0 +1,6 @@
+{#
+  Shell of the remote form dialog the create and edit links open (REQ-UI-001 modals rule 8): empty until a link is
+  followed, so a page never carries the form. Printed once per page by ui/list.html.twig and ui/stats.html.twig, with
+  Manage only. Variables: id (ShortLinkPages::FORM_DIALOG), bundle. The opener brings the title.
+#}
+{{ include(nowo_ui_partial('remote_form_dialog', bundle), {id: id, title: 'ui.form.create_title'|trans({}, 'NowoShortLinkBundle'), size: 'md', bundle: bundle, attr: {'data-testid': id}}, false) }}

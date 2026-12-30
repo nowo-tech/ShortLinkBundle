@@ -6,10 +6,18 @@ namespace Nowo\ShortLinkBundle\Tests\Integration\Worker;
 
 use Nowo\ShortLinkBundle\Application\Guard\OwnHostGuard;
 use Nowo\ShortLinkBundle\Domain\Model\GuardStage;
+use Nowo\ShortLinkBundle\Domain\Model\LinkKind;
 use Nowo\ShortLinkBundle\Domain\Model\TargetRefusal;
 use Nowo\ShortLinkBundle\Domain\Model\TargetUrl;
+use Nowo\ShortLinkBundle\Domain\Model\TenantKey;
+use Nowo\ShortLinkBundle\Domain\Port\ShortLinkQuotaInterface;
 use Nowo\ShortLinkBundle\Domain\Port\TargetGuardInterface;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
+use Nowo\ShortLinkBundle\Tests\Fixtures\MutableShortLinkConfigProvider;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\KernelTestCase;
+use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
@@ -107,5 +115,32 @@ final class WorkerRequestLoopTest extends KernelTestCase
             self::assertSame($expected, $verdicts(), 'after request ' . $i);
         }
         self::assertSame($guard, $container->get(TargetGuardInterface::class), 'one shared stateless instance');
+    }
+
+    /**
+     * REQ-RUNTIME-004: the consumers are shared services that live as long as the worker; they hold the settings port, so
+     * a changed value applies to the next request and comes back when it is reverted.
+     */
+    public function testChangedRuntimeSettingsApplyInTheKeptAliveKernel(): void
+    {
+        $kernel = $this->bootKernel(['quota' => ['default_limit' => 5]], null, static function (ContainerConfigurator $container, string $url): void {
+            $container->extension('doctrine', ['dbal' => ['url' => $url], 'orm' => []]);
+            $container->services()->set(MutableShortLinkConfigProvider::class)->public()->alias(ShortLinkConfigProviderInterface::class, MutableShortLinkConfigProvider::class)->public();
+        });
+        $container = $kernel->getContainer();
+        $settings  = $container->get(MutableShortLinkConfigProvider::class);
+        self::assertInstanceOf(MutableShortLinkConfigProvider::class, $settings);
+        $services = $container->get('test.service_container');
+        self::assertInstanceOf(ContainerInterface::class, $services);
+        $quota = $services->get(ShortLinkQuotaInterface::class);
+        self::assertInstanceOf(ShortLinkQuotaInterface::class, $quota);
+        $http = $container->get('http_kernel');
+        self::assertInstanceOf(HttpKernelInterface::class, $http);
+
+        foreach ([null, 3, 0, null, 7] as $limit) {
+            $settings->config = new ShortLinkConfig($limit);
+            self::assertSame(200, $http->handle(Request::create('/echo'), HttpKernelInterface::MAIN_REQUEST, false)->getStatusCode());
+            self::assertSame($limit, $quota->limitFor(TenantKey::default(), LinkKind::manual()));
+        }
     }
 }

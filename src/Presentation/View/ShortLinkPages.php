@@ -14,6 +14,7 @@ use Nowo\ShortLinkBundle\Domain\Model\LinkClickTotals;
 use Nowo\ShortLinkBundle\Domain\Model\ShortLinkState;
 use Nowo\ShortLinkBundle\Domain\Model\ShortLinkView;
 use Nowo\ShortLinkBundle\Domain\TranslationDomain;
+use Nowo\UiKitBundle\Twig\ThemeExtension;
 use Nowo\UiKitBundle\View\Action;
 use Nowo\UiKitBundle\View\BackLink;
 use Nowo\UiKitBundle\View\Column;
@@ -31,6 +32,7 @@ use Nowo\UiKitBundle\View\ShowPage;
 use Nowo\UiKitBundle\View\Stat;
 use Nowo\UiKitBundle\View\Table;
 use Symfony\Component\Form\FormView;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 use function array_map;
 use function array_sum;
@@ -40,6 +42,9 @@ use function assert;
  * Builds the UiKit view models of the management pages (REQ-UI-003): list (list scaffold), create / edit (form
  * scaffold) and statistics (show scaffold). Plain data in, immutable view models out; built per request by the
  * controller with a URL function that keeps the host's tenant route parameter (worker safe, nothing kept).
+ *
+ * Create and edit are plain links to their pages that UiKit's script opens in the remote form dialog
+ * {@see self::FORM_DIALOG} (REQ-UI-001 modals rule 8); without JavaScript the link is followed.
  *
  * @internal
  */
@@ -51,14 +56,18 @@ final readonly class ShortLinkPages
     /** Bundle name for per-bundle theme exceptions (`nowo_ui_kit.theme.bundles.NowoShortLinkBundle`). */
     public const BUNDLE = 'NowoShortLinkBundle';
 
+    /** Id of the remote form dialog the create and edit links open; the list and statistics templates print its shell. */
+    public const FORM_DIALOG = 'short-link-form-dialog';
+
     /** Breakdown sections of the statistics page: dimension => title key. */
     public const BREAKDOWNS = ['referrer' => 'ui.stats.referrers', 'country' => 'ui.stats.countries', 'ua' => 'ui.stats.browsers'];
 
     /**
      * @param Closure(string, array<string, string>=): string $url route name + parameters → URL (tenant parameter kept)
+     * @param TranslatorInterface $translator dialog titles are attributes, so they are translated here
      * @param string|null $layout `ui.layout_template`; null = the UiKit admin layout
      */
-    public function __construct(private Closure $url, private ?string $layout = null)
+    public function __construct(private Closure $url, private TranslatorInterface $translator, private ?string $layout = null)
     {
     }
 
@@ -82,11 +91,11 @@ final readonly class ShortLinkPages
                 $this->link('nowo_short_link_edit', $link),
             );
         }
-        $create   = $actionForms === null ? [] : [Action::create(($this->url)('nowo_short_link_new'), $this->label('ui.action.create'))];
+        $manage   = $actionForms !== null;
         $indexUrl = ($this->url)('nowo_short_link_index');
 
         return new ListPage(
-            new PageHeader($this->label('ui.list.title'), $this->label('ui.list.intro'), $create),
+            new PageHeader($this->label('ui.list.title'), $this->label('ui.list.intro'), $manage ? [$this->create('short-link-create')] : []),
             [
                 new Column('code', $this->label('ui.column.code'), required: true, phone: 'primary'),
                 new Column('title', $this->label('ui.column.title'), priority: 2),
@@ -105,7 +114,7 @@ final readonly class ShortLinkPages
                 return $this->rowActions($row, $actionForms);
             },
             null,
-            new EmptyState($this->label($filtered ? 'ui.list.empty_filtered' : 'ui.list.empty'), null, $create[0] ?? null),
+            new EmptyState($this->label($filtered ? 'ui.list.empty_filtered' : 'ui.list.empty'), null, $manage ? $this->create('short-link-create-first') : null),
             $filtered ? $indexUrl : null,
             caption: $this->label('ui.list.caption'),
             bundle: self::BUNDLE,
@@ -164,7 +173,7 @@ final readonly class ShortLinkPages
                 $this->label('ui.stats.range', $range),
                 [
                     new Action('export', $this->label('ui.action.csv'), $csvHref, attributes: ['data-testid' => 'short-link-csv']),
-                    ...($canManage ? [Action::edit($this->link('nowo_short_link_edit', $link), $this->label('ui.action.edit'))] : []),
+                    ...($canManage ? [$this->edit($link)] : []),
                 ],
                 [new Crumb($this->label('ui.list.title'), $index), new Crumb($title)],
                 back: new BackLink($index, $this->label('ui.action.back'), 'short-link-back'),
@@ -256,7 +265,7 @@ final readonly class ShortLinkPages
         if ($forms === null) {
             return $actions;
         }
-        $actions[] = Action::edit($row->edit, $this->label('ui.action.edit'));
+        $actions[] = $this->edit($link);
         $actions[] = $link->state === ShortLinkState::Disabled
             ? new Action('enable', $this->label('ui.action.enable'), $this->link('nowo_short_link_enable', $link), method: 'POST', form: $forms['enable'])
             : new Action('disable', $this->label('ui.action.disable'), $this->link('nowo_short_link_disable', $link), method: 'POST', form: $forms['disable']);
@@ -273,6 +282,33 @@ final readonly class ShortLinkPages
         );
 
         return $actions;
+    }
+
+    private function create(string $testId): Action
+    {
+        $href = ($this->url)('nowo_short_link_new');
+
+        return new Action('create', $this->label('ui.action.create'), $href, variant: 'primary', attributes: $this->opener($href, 'ui.form.create_title', [], $testId));
+    }
+
+    private function edit(ShortLinkView $link): Action
+    {
+        $href = $this->link('nowo_short_link_edit', $link);
+
+        return new Action('edit', $this->label('ui.action.edit'), $href, attributes: $this->opener($href, 'ui.form.edit_title', ['%code%' => $link->code->value], 'short-link-edit-' . $link->code->value));
+    }
+
+    /**
+     * Attributes that make a link open its page in the form dialog.
+     *
+     * @param array<string, string> $params
+     *
+     * @return array<string, bool|string>
+     */
+    private function opener(string $href, string $titleKey, array $params, string $testId): array
+    {
+        return ThemeExtension::remoteFormOpener(self::FORM_DIALOG, $this->translator->trans($titleKey, $params, self::DOMAIN), false, $href)
+            + ['aria-haspopup' => 'dialog', 'data-testid' => $testId];
     }
 
     private function link(string $route, ShortLinkView $link): string

@@ -2,9 +2,9 @@
 
 **Baseline spec**: [`spec.md`](spec.md)  
 **Package**: `nowo-tech/short-link-bundle`  
-**Last audited**: 2026-11-26 (1.1.0; Deptrac moves mapped: public base URL rule, transient-failure port, translation domain)
+**Last audited**: 2026-12-30 (Unreleased; settings port and form dialog mapped)
 
-Scope: every file under `src/`. Audit command: `find src -type f | wc -l` → **166**.
+Scope: every file under `src/`. Audit command: `find src -type f | wc -l` → **176**.
 
 | Source file | Spec section | Requirement IDs |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Scope: every file under `src/`. Audit command: `find src -type f | wc -l` → **
 | `src/Application/Default/BuiltInCodeBlocklist.php` | Codes | FR-CODE-001, FR-CODE-002 |
 | `src/Application/Default/BuiltInUserAgentClassifier.php` | Redirect and click log | FR-REDIRECT-001, FR-CLICK-001 |
 | `src/Application/Default/ConfigDenylist.php` | Target guard | FR-TARGET-001, FR-GUARD-001 |
-| `src/Application/Default/ConfigQuota.php` | Quota | FR-QUOTA-001 |
+| `src/Application/Default/ConfigQuota.php` | Quota | FR-QUOTA-001, FR-SETTINGS-001 |
 | `src/Application/Default/ConfigReservedCodes.php` | Codes | FR-CODE-001, FR-CODE-002 |
 | `src/Application/Default/NullCountryResolver.php` | Redirect and click log | FR-REDIRECT-001, FR-CLICK-001 |
 | `src/Application/Default/SingleTenantContext.php` | Access and tenancy | FR-ACCESS-001 |
@@ -149,7 +149,7 @@ Scope: every file under `src/`. Audit command: `find src -type f | wc -l` → **
 | `src/Infrastructure/Security/RoleBasedAccess.php` | Access and tenancy | FR-ACCESS-001 |
 | `src/Infrastructure/Uid/UuidV7IdGenerator.php` | Value objects | FR-VO-001 |
 | `src/NowoShortLinkBundle.php` | Bundle | FR-BUNDLE-001 |
-| `src/Presentation/Controller/ShortLinkUiController.php` | Management UI | FR-UI-001, FR-ACCESS-001 |
+| `src/Presentation/Controller/ShortLinkUiController.php` | Management UI | FR-UI-001, FR-ACCESS-001, FR-UI-003 |
 | `src/Presentation/Csv/StatsCsv.php` | Management UI | FR-UI-001, FR-STATS-001 |
 | `src/Presentation/Form/ShortLinkActionType.php` | Management UI | FR-UI-002 |
 | `src/Presentation/Form/ShortLinkFilterType.php` | Management UI | FR-UI-002 |
@@ -171,9 +171,19 @@ Scope: every file under `src/`. Audit command: `find src -type f | wc -l` → **
 | `src/Resources/translations/NowoShortLinkBundle.nl.yaml` | Translations | FR-I18N-001 |
 | `src/Resources/translations/NowoShortLinkBundle.pt.yaml` | Translations | FR-I18N-001 |
 | `src/Resources/views/redirect/not_found.html.twig` | Redirect and click log | FR-REDIRECT-001, FR-CLICK-001 |
+| `src/Resources/views/ui/_form_dialog.html.twig` | Management UI | FR-UI-003 |
+| `src/Resources/views/ui/_form_fragment.html.twig` | Management UI | FR-UI-003 |
+| `src/Resources/views/ui/_quota_full.html.twig` | Management UI | FR-UI-003, FR-QUOTA-002 |
 | `src/Resources/views/ui/form.html.twig` | Management UI | FR-UI-001, FR-UI-002 |
 | `src/Resources/views/ui/list.html.twig` | Management UI | FR-UI-001 |
 | `src/Resources/views/ui/stats.html.twig` | Management UI | FR-UI-001 |
+| `src/Settings/ClickRetention.php` | Runtime settings | FR-SETTINGS-001 |
+| `src/Settings/ConfiguredShortLinkConfigProvider.php` | Runtime settings | FR-SETTINGS-001 |
+| `src/Settings/InstanceSettingsShortLinkConfigProvider.php` | Runtime settings | FR-SETTINGS-001 |
+| `src/Settings/ShortLinkConfig.php` | Runtime settings | FR-SETTINGS-001 |
+| `src/Settings/ShortLinkConfigProviderInterface.php` | Runtime settings | FR-SETTINGS-001 |
+| `src/Settings/ShortLinkRuntimeSettingsSection.php` | Runtime settings | FR-SETTINGS-001 |
+| `src/Settings/ShortLinkSettings.php` | Runtime settings | FR-SETTINGS-001 |
 
 | Total production sources | 166 |
 | --- | --- |

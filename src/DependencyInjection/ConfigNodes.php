@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ShortLinkBundle\DependencyInjection;
 
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\ScalarNodeDefinition;
 
@@ -127,6 +128,6 @@ final class ConfigNodes
      */
     public static function isDuration(mixed $value): bool
     {
-        return is_string($value) && preg_match('/^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$/D', $value) === 1;
+        return ClickRetention::isDuration($value);
     }
 }
