@@ -9,6 +9,7 @@ use function filter_var;
 use function inet_ntop;
 use function inet_pton;
 use function is_string;
+use function min;
 use function ord;
 use function str_repeat;
 use function strlen;
@@ -22,6 +23,9 @@ use const FILTER_VALIDATE_IP;
  */
 final readonly class ClientIpPrefix
 {
+    /** Longest IPv6 prefix kept: a network, never an address. */
+    public const MAX_IPV6_BITS = 64;
+
     private function __construct(public string $value)
     {
     }
@@ -30,6 +34,9 @@ final readonly class ClientIpPrefix
      * Truncates a raw IP; null when the input is not an IP address. IPv4-mapped (`::ffff:0:0/96`) and 6to4
      * (`2002::/16`) addresses are treated as their embedded IPv4 address; Teredo (`2001:0::/32`) keeps only its
      * /32 prefix (the client part is the visitor's obfuscated IPv4).
+     *
+     * A longer IPv6 prefix than 64 bits is cut to 64: more bits can name one device, and an environment variable is not
+     * held to the maximum of the configuration tree.
      *
      * @param int $ipv4Bits 16 to 32
      * @param int $ipv6Bits 32 to 64
@@ -40,7 +47,7 @@ final readonly class ClientIpPrefix
             return null;
         }
         $binary = (string) inet_pton($ip);
-        $bits   = $ipv6Bits;
+        $bits   = min(self::MAX_IPV6_BITS, $ipv6Bits);
         if (strlen($binary) === 16 && substr($binary, 0, 12) === str_repeat("\0", 10) . "\xFF\xFF") {
             $binary = substr($binary, 12);
         } elseif (strlen($binary) === 16 && substr($binary, 0, 2) === "\x20\x02") {

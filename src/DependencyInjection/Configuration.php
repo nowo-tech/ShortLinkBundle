@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Nowo\ShortLinkBundle\DependencyInjection;
 
+use Nowo\ShortLinkBundle\Domain\Model\ClientIpPrefix;
 use Nowo\ShortLinkBundle\Domain\Model\PublicBaseUrl;
+use Nowo\ShortLinkBundle\Infrastructure\Console\RollupCommand;
+use Nowo\ShortLinkBundle\Infrastructure\Persistence\DbalShortLinkStore;
 use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponsePolicy;
@@ -88,7 +91,7 @@ final class Configuration implements ConfigurationInterface
                             ->info('Seconds a counted create waits for the tenant\'s database lock (MySQL / MariaDB GET_LOCK, PostgreSQL advisory lock) before answering a lock conflict (409 CONFLICT_001)')
                             ->defaultValue(10)
                             ->min(1)
-                            ->max(300)
+                            ->max(DbalShortLinkStore::MAX_TENANT_LOCK_TIMEOUT)
                         ->end()
                     ->end()
                 ->end()
@@ -217,7 +220,7 @@ final class Configuration implements ConfigurationInterface
                         ->scalarNode('cache_pool')->defaultValue('cache.app')->cannotBeEmpty()
                             ->info('Fast shared pool (Redis / APCu); a database or filesystem pool is unsuitable (contract §7.4)')
                         ->end()
-                        ->integerNode('ipv6_prefix')->defaultValue(64)->min(56)->max(64)
+                        ->integerNode('ipv6_prefix')->defaultValue(64)->min(56)->max(ClientIpPrefix::MAX_IPV6_BITS)
                             ->info('IPv6 clients are limited per network of this many bits (IPv4 per address)')
                         ->end()
                         ->append(ConfigNodes::rate('misses', 20, '1 minute'))
@@ -331,15 +334,15 @@ final class Configuration implements ConfigurationInterface
                     ->end()
                 ->end()
                 ->integerNode('ipv4_prefix')->defaultValue(24)->min(16)->max(32)->end()
-                ->integerNode('ipv6_prefix')->defaultValue(48)->min(32)->max(64)->end()
+                ->integerNode('ipv6_prefix')->defaultValue(48)->min(32)->max(ClientIpPrefix::MAX_IPV6_BITS)->end()
                 ->append(ConfigNodes::service('country_resolver', 'ClickCountryResolverInterface service (local lookup only); null = no country'))
                 ->booleanNode('honour_gpc')->defaultTrue()->info('Sec-GPC: 1 → the click is counted, nothing else stored (Q-O10)')->end()
                 ->append(ConfigNodes::duration('retention', 'P90D', 'Raw click rows; null = keep (not recommended)'))
                 ->arrayNode('rollup')
                     ->addDefaultsIfNotSet()
                     ->children()
-                        ->integerNode('lag_days')->defaultValue(2)->min(0)->max(30)->end()
-                        ->integerNode('referrer_top_n')->defaultValue(50)->min(1)->max(500)->end()
+                        ->integerNode('lag_days')->defaultValue(2)->min(0)->max(ClickRetention::MAX_LAG_DAYS)->end()
+                        ->integerNode('referrer_top_n')->defaultValue(50)->min(1)->max(RollupCommand::MAX_REFERRERS)->end()
                         ->append(ConfigNodes::duration('retention', null, 'Daily aggregates (no personal data); null = forever'))
                     ->end()
                 ->end()

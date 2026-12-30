@@ -25,7 +25,6 @@ final readonly class ClickRetentionBounds
      */
     public function areUsable(): bool
     {
-        return $this->lagDays >= 0
-            && ($this->rollupRetention === null || (new ClickRetention($this->rollupRetention))->problem($this->lagDays, null) === null);
+        return (new ClickRetention($this->rollupRetention))->problem($this->lagDays, null) === null;
     }
 }

@@ -23,6 +23,7 @@ use Nowo\ShortLinkBundle\Tests\Integration\Kernel\Host;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\KernelTestCase;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\TestKernel;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\Clock\MockClock;
@@ -41,6 +42,8 @@ use function in_array;
 use function str_starts_with;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 use function trim;
+
+use const PHP_EOL;
 
 /**
  * REQ-RUNTIME-004 with the real InstanceSettingsBundle, in one kernel that is never rebooted (as in FrankenPHP worker
@@ -145,6 +148,8 @@ final class InstanceSettingsHostTest extends KernelTestCase
                 yield $key . ' ' . $state => [$config, $value, $notShown, $retentionCanBeChecked, $commandsWork];
             }
         }
+        [$config] = $keys['click_log.rollup.lag_days'];
+        yield 'click_log.rollup.lag_days out of range' => [$config, '-1', [], false, false];
     }
 
     /**
@@ -220,6 +225,78 @@ final class InstanceSettingsHostTest extends KernelTestCase
         $this->variable = $value;
         $this->boot(false, $config);
         $this->command($command, $output);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool}>
+     */
+    public static function lagsOutOfRange(): iterable
+    {
+        foreach (['config' => false, 'instance_settings' => true] as $source => $instanceSettings) {
+            yield 'below the minimum, no retention, ' . $source => ['-1', 'P0D', $instanceSettings];
+            yield 'far below the minimum, ' . $source => ['-99999', 'P1D', $instanceSettings];
+            yield 'above the maximum, ' . $source => ['31', 'P60D', $instanceSettings];
+        }
+    }
+
+    /**
+     * The minimum of the configuration tree does not reach the value of a variable: a negative lag took away the shortest
+     * retention allowed, and the purge deleted every rolled click.
+     */
+    #[DataProvider('lagsOutOfRange')]
+    public function testALagOutOfItsRangeDeletesNothing(string $lagDays, string $retention, bool $instanceSettings): void
+    {
+        $this->variable = $lagDays;
+        $this->boot($instanceSettings, ['click_log' => ['retention' => $retention, 'rollup' => ['lag_days' => '%env(int:SL_VALUE)%']]]);
+        $this->click($this->create('https://example.com'), '2026-08-01 10:00:00');
+
+        $this->command('nowo:short-link:rollup', 'No day recomputed: click_log.rollup.lag_days must be between 0 and 30.');
+        $this->command('nowo:short-link:purge', 'Nothing purged: click_log.rollup.lag_days must be between 0 and 30.', 1);
+        $this->assertClicks(1);
+    }
+
+    /**
+     * Every duration is checked before the first row is deleted, and its value is not printed.
+     */
+    #[TestWith([''])]
+    #[TestWith([self::WRONG])]
+    #[TestWith(['P1100Y'])]
+    public function testAnUnusableQuarantineDeletesNothing(string $quarantine): void
+    {
+        $this->variable = $quarantine;
+        $this->boot(config: ['code' => ['quarantine' => '%env(SL_VALUE)%']]);
+        $this->clickOlderThanTheConfiguredRetention();
+
+        $this->command('nowo:short-link:purge', 'Nothing purged: code.quarantine must be an ISO 8601 duration such as "P365D", at most 1000 years.' . PHP_EOL, 1);
+        $this->assertClicks(1);
+    }
+
+    public function testAQuarantineOfZeroDaysFreesADeletedCodeAtTheNextPurge(): void
+    {
+        $this->variable = 'P0D';
+        $this->boot(config: ['code' => ['quarantine' => '%env(SL_VALUE)%']]);
+        $link    = $this->create('https://example.com');
+        $manager = $this->service(ShortLinkManagerInterface::class);
+        self::assertInstanceOf(ShortLinkManagerInterface::class, $manager);
+        $manager->delete(TenantKey::default(), $link->id);
+        $clock = $this->kernel->getContainer()->get('clock');
+        self::assertInstanceOf(MockClock::class, $clock);
+        $clock->sleep(1);
+
+        $this->command('nowo:short-link:purge', 'Purged 0 click(s), 0 rollup row(s), 1 tombstone(s).');
+    }
+
+    public function testTheNumberOfReferrersStaysInItsBounds(): void
+    {
+        $this->variable = '-1';
+        $this->boot(config: ['click_log' => ['rollup' => ['referrer_top_n' => '%env(int:SL_VALUE)%']]]);
+        $link = $this->create('https://example.com');
+        foreach (['one.example', 'two.example', 'three.example'] as $referrer) {
+            $this->click($link, '2026-08-01 10:00:00', $referrer);
+        }
+        $this->command('nowo:short-link:rollup', 'Rolled ');
+
+        self::assertEquals(2, $this->host()->connection($this->kernel)->fetchOne("SELECT COUNT(*) FROM nowo_short_link_click_daily WHERE dimension = 'referrer'"), 'one referrer and the rest together');
     }
 
     /**
@@ -445,13 +522,13 @@ final class InstanceSettingsHostTest extends KernelTestCase
         $this->command('nowo:short-link:rollup', 'Rolled');
     }
 
-    private function click(ShortLinkView $link, string $at): void
+    private function click(ShortLinkView $link, string $at, ?string $referrer = null): void
     {
         $clock = $this->kernel->getContainer()->get('clock');
         self::assertInstanceOf(MockClock::class, $clock);
         self::assertGreaterThan(new DateTimeImmutable($at), $clock->now());
         $this->host()->connection($this->kernel)->insert('nowo_short_link_click', [
-            'link_id' => $link->id->value, 'tenant_key' => TenantKey::default()->value, 'clicked_at' => $at, 'machine' => 0,
+            'link_id' => $link->id->value, 'tenant_key' => TenantKey::default()->value, 'clicked_at' => $at, 'machine' => 0, 'referrer_host' => $referrer,
         ]);
     }
 

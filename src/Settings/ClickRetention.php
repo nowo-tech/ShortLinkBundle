@@ -25,6 +25,9 @@ final readonly class ClickRetention
     /** Longest duration, a little over 1000 years: a longer one overflows the dates of the databases. */
     public const MAX_SECONDS = 1000 * 366 * self::DAY;
 
+    /** Upper bound of `click_log.rollup.lag_days`; the lower one is 0. */
+    public const MAX_LAG_DAYS = 30;
+
     private const DAY = 86400;
 
     /**
@@ -46,7 +49,9 @@ final readonly class ClickRetention
 
     /**
      * Why this retention cannot be applied, or null. Raw clicks must outlive the days the rollup recomputes
-     * (`lag_days` + 1), and rollups must outlive raw clicks.
+     * (`lag_days` + 1), and rollups must outlive raw clicks. The bounds themselves are checked first: the minimum and
+     * maximum of the configuration tree do not reach the value of an environment variable, and a negative `lag_days`
+     * would take away the shortest retention allowed.
      *
      * @param int $lagDays `click_log.rollup.lag_days`
      * @param string|null $rollupRetention `click_log.rollup.retention`
@@ -57,9 +62,12 @@ final readonly class ClickRetention
             return 'click_log.retention could not be read, or what is stored is not a text.';
         }
         foreach (['click_log.retention' => $this->duration, 'click_log.rollup.retention' => $rollupRetention] as $path => $duration) {
-            if ($duration !== null && (!self::isDuration($duration) || preg_match('/\d{10}/', $duration) === 1 || self::seconds($duration) > self::MAX_SECONDS)) {
+            if ($duration !== null && !self::isUsableDuration($duration)) {
                 return $path . ' must be an ISO 8601 duration such as "P90D", at most 1000 years.';
             }
+        }
+        if ($lagDays < 0 || $lagDays > self::MAX_LAG_DAYS) {
+            return 'click_log.rollup.lag_days must be between 0 and ' . self::MAX_LAG_DAYS . '.';
         }
         $raw = $this->duration === null ? null : self::seconds($this->duration);
         if ($raw !== null && $raw < ($lagDays + 1) * self::DAY) {
@@ -78,6 +86,15 @@ final readonly class ClickRetention
     public static function isDuration(mixed $value): bool
     {
         return is_string($value) && preg_match(self::PATTERN, $value) === 1;
+    }
+
+    /**
+     * Whether a duration can be subtracted from a date in every database: ISO 8601, at most 1000 years. Asked for each
+     * duration of the purge before it deletes anything.
+     */
+    public static function isUsableDuration(mixed $value): bool
+    {
+        return is_string($value) && self::isDuration($value) && preg_match('/\d{10}/', $value) !== 1 && self::seconds($value) <= self::MAX_SECONDS;
     }
 
     /**

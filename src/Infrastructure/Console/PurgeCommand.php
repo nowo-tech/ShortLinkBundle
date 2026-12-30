@@ -6,6 +6,7 @@ namespace Nowo\ShortLinkBundle\Infrastructure\Console;
 
 use DateTimeImmutable;
 use Nowo\ShortLinkBundle\Infrastructure\Persistence\DbalClickMaintenance;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -18,8 +19,8 @@ use function sprintf;
 /**
  * `nowo:short-link:purge` (contract §5.3, §10): deletes raw clicks older than `click_log.retention` (rolled days only),
  * rollups older than `click_log.rollup.retention` and tombstones older than `code.quarantine`. Run it daily, after the
- * rollup. A retention that cannot be applied (docs/CONFIGURATION.md, "Settings from the database") stops the command
- * before anything is deleted.
+ * rollup. A duration that cannot be applied (docs/CONFIGURATION.md, "Validation") stops the command before anything is
+ * deleted, and its value is not printed.
  */
 #[AsCommand(name: 'nowo:short-link:purge', description: 'Apply the short-link retention (raw clicks, rollups, tombstones)')]
 final class PurgeCommand extends Command
@@ -48,6 +49,9 @@ final class PurgeCommand extends Command
     {
         $retention = $this->settings->current()->clickRetention();
         $problem   = $retention->problem($this->lagDays, $this->rollupRetention);
+        if ($problem === null && $this->quarantine !== null && !ClickRetention::isUsableDuration($this->quarantine)) {
+            $problem = 'code.quarantine must be an ISO 8601 duration such as "P365D", at most 1000 years.';
+        }
         if ($problem !== null) {
             $output->writeln(sprintf('Nothing purged: %s', $problem));
 

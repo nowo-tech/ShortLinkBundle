@@ -63,8 +63,8 @@ final class ConfigNodes
         $node = new ScalarNodeDefinition($name);
         $node->defaultValue($default)->info($info)
             ->validate()
-                ->ifTrue(static fn (mixed $value): bool => $value !== null && $value !== '' && !self::isDuration($value))
-                ->thenInvalid('Expected an ISO 8601 duration such as "P90D" or null, got %s.')
+                ->ifTrue(static fn (mixed $value): bool => $value !== null && $value !== '' && !ClickRetention::isUsableDuration($value))
+                ->thenInvalid('Expected an ISO 8601 duration such as "P90D", at most 1000 years, or null, got %s.')
             ->end();
 
         return $node;

@@ -36,7 +36,10 @@ No migration. The configuration of 1.2.0 stays valid, and every setting keeps co
   instead of 200 when the plan was already full). Check functional tests and monitoring that expect 422 there.
 - **Schedulers.** `nowo:short-link:purge` now exits with 1, and deletes nothing, when `click_log.retention` is shorter
   than `click_log.rollup.lag_days` + 1 days or longer than `click_log.rollup.retention`. The container already refused
-  such literal values; a value from an environment variable used to be applied.
+  such literal values; a value from an environment variable used to be applied. It does the same when
+  `click_log.rollup.lag_days` is not between 0 and 30, or `code.quarantine` is not an ISO 8601 duration of at most 1000
+  years: check these variables where the purge runs. A literal duration over 1000 years is refused when the container is
+  built; use `null` for "forever".
 - **Environment variables.** An `%env()%` in `quota.default_limit`, `ui.page_size`, `ui.stats_default_days` or
   `ui.csv_max_days` is resolved later than before: when that value is needed. A missing variable therefore fails on the
   page that uses it, and no longer on the other pages. The commands do not need these four. Two others are new for a

@@ -41,7 +41,7 @@ nowo_short_link:
         reserved: []                 # added to the built-in list, case-insensitive, [a-z0-9-]{1,32}
         blocklist: true              # generated codes skip offensive substrings
         max_attempts: 5              # 1..20 collisions, then length + 1
-        quarantine: P365D            # ISO 8601 duration; null = deleted codes stay taken forever
+        quarantine: P365D            # ISO 8601 duration; null = deleted codes stay taken forever, P0D = no quarantine
         custom_code_rate_limit:      # per-person limit on custom-code lookups (audits L7 / NY-S4), in redirect.rate_limit.cache_pool
             enabled: true
             limit: 10                # 1..100000 lookups per tenant + actor (free codes count too: the attempt is taken first)
@@ -117,10 +117,14 @@ true}}` keeps `allow_custom_code: false` and `counted: false`). A kind is counte
 - `code.reserved`: lowercased, `[a-z0-9-]{1,32}`. The bundle also refuses custom codes starting with `_` or `.` (they
   never match the custom-code pattern).
 - Durations (`code.quarantine`, `click_log.retention`, `click_log.rollup.retention`): ISO 8601 (`P90D`, `P1Y`, `PT12H`)
-  or null; the two click-log durations at most 1000 years.
+  or null, at most 1000 years. The purge checks the three before it deletes anything: when one cannot be used it deletes
+  nothing, says which one, without its value, and exits with 1.
+- `code.quarantine: P0D` means no quarantine: the next purge frees a deleted code, and somebody else can take it. `null`
+  is the opposite, the code stays taken forever.
 - `click_log.retention` must be at least `click_log.rollup.lag_days` + 1 days (the rollup recomputes those days from
   raw rows), and `click_log.rollup.retention`, when set, at least `click_log.retention`. Literal values are checked when
-  the container is built; `nowo:short-link:purge` and `nowo:short-link:rollup` check the values in force on every run.
+  the container is built; `nowo:short-link:purge` and `nowo:short-link:rollup` check the values in force on every run,
+  also that `lag_days` is between 0 and 30.
 - `tenancy.context` needs `access.provider`: the default role-based access grants the same role in every tenant, so a
   multi-tenant host must give an access port that checks the tenant (the container refuses to build otherwise).
 - `REQ-CFG-001` (profiles) does not apply: one instance-wide configuration; per-tenant variation goes through the ports.
@@ -131,7 +135,9 @@ Keys read at runtime accept an env placeholder (`%env(…)%`, integers as `%env(
 `quota.default_limit`, `code.quarantine`, `click_log.retention`, `click_log.rollup.retention`, the rate-limit
 `interval` and `limit` keys, `ui.tenant_route_parameter`, `ui.page_size` and the other integers, `code.reserved`,
 `target.self_paths`, `target.own_hosts` and `target.denylist.hosts`. Their value is checked when it is read; a
-retention that cannot be applied makes the purge fail without deleting anything. The settings of the port below are
+duration or a `lag_days` that cannot be applied makes the purge fail without deleting anything. The page size, the days
+of the statistics and of the CSV, `quota.lock_timeout`, `rollup.referrer_top_n` and the IPv6 prefixes are kept within
+the documented maximum (and the first five within the minimum). The settings of the port below are
 resolved one by one, when each is asked for: the purge and the rollup do not need the variables of the pages, nor the
 pages the one of `click_log.retention`. `redirect.path_prefix`, `ui.path_prefix`,
 `doctrine.table_prefix`, `target.allow_own_host` and `runtime_settings.source` are used while the container and the
@@ -207,8 +213,8 @@ final readonly class AppShortLinkConfigProvider implements ShortLinkConfigProvid
 }
 ```
 
-`with()` keeps what you leave out. For the retention, the page size and the statistics range it also takes a closure,
-called when the value is asked for: use it when reading your store costs a query. Two values have their own way to say "no limit": `withoutQuotaLimit()`, and
+`with()` keeps what you leave out. Every value also takes a closure, called when the value is asked for: use it when
+reading your store costs a query. Two values have their own way to say "no limit": `withoutQuotaLimit()`, and
 `with(clickRetention: new ClickRetention(null))` to keep raw clicks. If you build a `ShortLinkConfig` yourself, the
 retention is a required argument: it is the value that deletes data. When your store holds a retention you cannot use,
 return `ClickRetention::unreadable()`; do not fall back to another one.

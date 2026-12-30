@@ -112,6 +112,7 @@ final class ConfigurationTest extends TestCase
     public static function invalidConfigurations(): iterable
     {
         yield 'unknown settings source' => [['runtime_settings' => ['source' => 'redis']], 'runtime_settings.source'];
+        yield 'quarantine over 1000 years' => [['code' => ['quarantine' => 'P1100Y']], 'code.quarantine'];
         yield 'retention over 1000 years' => [['click_log' => ['retention' => 'P1100Y']], 'click_log.retention'];
         yield 'base url without scheme' => [['public_base_url' => 'beacon.example'], 'public_base_url'];
         yield 'base url ftp' => [['public_base_url' => 'ftp://beacon.example'], 'public_base_url'];

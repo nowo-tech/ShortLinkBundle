@@ -144,10 +144,29 @@ final class RuntimeSettingsTest extends TestCase
         yield 'not a duration' => [new ClickRetention('90 days'), null, 'click_log.retention must be an ISO 8601 duration'];
         yield 'number that overflows' => [new ClickRetention('P9999999999D'), null, 'click_log.retention must be an ISO 8601 duration'];
         yield 'over 1000 years' => [new ClickRetention('P1100Y'), null, 'click_log.retention must be an ISO 8601 duration'];
+        yield 'exactly 1000 years' => [new ClickRetention('P1000Y'), null, null];
         yield 'shorter than the lag' => [new ClickRetention('PT71H'), null, 'click_log.retention must keep raw clicks at least'];
         yield 'rollups not a duration' => [new ClickRetention('P90D'), 'long', 'click_log.rollup.retention must be an ISO 8601 duration'];
         yield 'rollups shorter' => [new ClickRetention('P90D'), 'P30D', 'click_log.rollup.retention must be at least click_log.retention'];
         yield 'rollups end, raw clicks do not' => [new ClickRetention(null), 'P5Y', 'click_log.rollup.retention must be at least click_log.retention'];
+    }
+
+    #[DataProvider('unusableLags')]
+    public function testALagOutOfItsRangeIsAProblemForEveryRetention(int $lagDays): void
+    {
+        foreach (['P0D', 'P1D', 'P90D', null] as $duration) {
+            self::assertSame('click_log.rollup.lag_days must be between 0 and 30.', (new ClickRetention($duration))->problem($lagDays, null));
+        }
+    }
+
+    /**
+     * @return iterable<array{int}>
+     */
+    public static function unusableLags(): iterable
+    {
+        yield [-1];
+        yield [-99999];
+        yield [31];
     }
 
     /**
@@ -367,6 +386,8 @@ final class RuntimeSettingsTest extends TestCase
     {
         yield 'not resolved' => [static fn (): ClickRetentionBounds => throw new RuntimeException('no such environment variable')];
         yield 'negative lag' => [static fn (): ClickRetentionBounds => new ClickRetentionBounds(-1)];
+        yield 'lag over its maximum' => [static fn (): ClickRetentionBounds => new ClickRetentionBounds(31)];
+        yield 'lag over its maximum, with rollups' => [static fn (): ClickRetentionBounds => new ClickRetentionBounds(31, 'P5Y')];
         yield 'empty rollup retention' => [static fn (): ClickRetentionBounds => new ClickRetentionBounds(2, '')];
         yield 'wrong rollup retention' => [static fn (): ClickRetentionBounds => new ClickRetentionBounds(2, 'soon')];
         yield 'no retention fits' => [static fn (): ClickRetentionBounds => new ClickRetentionBounds(2, 'P1D')];

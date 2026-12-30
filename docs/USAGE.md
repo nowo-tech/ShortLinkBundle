@@ -229,7 +229,7 @@ Schedule them daily (the bundle ships no scheduler), in this order:
 | Command | Does |
 | --- | --- |
 | `nowo:short-link:rollup [--max-days=400]` | Rolls raw clicks into the daily table (the last `rollup.lag_days` days again); idempotent. With symfony/lock runs are serialised (TTL 3600 s); the default `flock` store does that on one host only: use a shared lock store for a multi-host schedule |
-| `nowo:short-link:purge` | Deletes raw clicks of rolled days older than `click_log.retention`, rollups older than `click_log.rollup.retention`, tombstones older than `code.quarantine`. A `click_log.retention` that cannot be applied ([why](CONFIGURATION.md#settings-from-the-database)) deletes nothing at all: the reason is printed and the exit code is 1 |
+| `nowo:short-link:purge` | Deletes raw clicks of rolled days older than `click_log.retention`, rollups older than `click_log.rollup.retention`, tombstones older than `code.quarantine`. When one of these durations cannot be applied ([why](CONFIGURATION.md#validation)) it deletes nothing at all: the reason is printed and the exit code is 1 |
 | `nowo:short-link:recheck [--batch=500] [--dry-run]` | Re-runs the save guard (DNS included) over active links; refused ones are disabled (`recheck_refused`) with `ShortLinkStateChangedEvent` + `ShortLinkTargetRefusedEvent`, only if still unchanged. Unresolvable targets are skipped with a warning; once `target.recheck_min_sample` links were checked, more than `target.recheck_max_unresolvable_percent` of all checked targets unresolvable aborts the run (exit 1; `0` = on any), after the batch's other refusals were applied |
 
 ## Personal data (GDPR)

@@ -19,6 +19,7 @@ use Symfony\Component\Lock\SharedLockInterface;
 use function count;
 use function is_numeric;
 use function max;
+use function min;
 use function sprintf;
 
 /**
@@ -33,6 +34,9 @@ use function sprintf;
 #[AsCommand(name: 'nowo:short-link:rollup', description: 'Roll raw short-link clicks into daily aggregates')]
 final class RollupCommand extends Command
 {
+    /** Upper bound of `click_log.rollup.referrer_top_n`; the lower one is 1. */
+    public const MAX_REFERRERS = 500;
+
     /**
      * @param ShortLinkConfigProviderInterface $settings `click_log.retention`, read on every run
      * @param int $lagDays `click_log.rollup.lag_days`
@@ -80,7 +84,7 @@ final class RollupCommand extends Command
             $days = $this->maintenance->rollup(
                 $this->clock?->now() ?? new DateTimeImmutable(),
                 $problem === null ? $this->lagDays : 0,
-                $this->topN,
+                max(1, min(self::MAX_REFERRERS, $this->topN)),
                 is_numeric($max) ? max(1, (int) $max) : 400,
                 $problem === null ? $retention->duration : null,
             );

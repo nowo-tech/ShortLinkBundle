@@ -54,6 +54,7 @@ use function is_scalar;
 use function json_decode;
 use function max;
 use function mb_strtolower;
+use function min;
 use function sprintf;
 use function str_replace;
 use function substr;
@@ -75,6 +76,9 @@ final readonly class DbalShortLinkStore implements ShortLinkStoreInterface
 {
     /** Seconds a write waits for the tenant's database lock before answering a lock conflict (rule 9). */
     public const TENANT_LOCK_TIMEOUT = 10;
+
+    /** Upper bound of `quota.lock_timeout`; the lower one is 1. */
+    public const MAX_TENANT_LOCK_TIMEOUT = 300;
 
     /** Message of the transient failure thrown when the tenant's database lock is not obtained in time. */
     public const TENANT_LOCK_MESSAGE = 'Another link of this tenant is being created at the same time. Retry in a moment.';
@@ -649,8 +653,10 @@ final readonly class DbalShortLinkStore implements ShortLinkStoreInterface
     {
         $platform = $connection->getDatabasePlatform();
         $hash     = hash('sha256', $tenant->value);
+        // MySQL waits without end for a negative timeout, which an environment variable could hold.
+        $timeout = max(1, min(self::MAX_TENANT_LOCK_TIMEOUT, $this->tenantLockTimeout));
         if ($platform instanceof AbstractMySQLPlatform) {
-            $got = $connection->fetchOne('SELECT GET_LOCK(?, ?)', [self::LOCK_NAME_PREFIX . substr($hash, 0, 40), $this->tenantLockTimeout], [ParameterType::STRING, ParameterType::INTEGER]);
+            $got = $connection->fetchOne('SELECT GET_LOCK(?, ?)', [self::LOCK_NAME_PREFIX . substr($hash, 0, 40), $timeout], [ParameterType::STRING, ParameterType::INTEGER]);
             if ($this->text($got) !== '1') {
                 throw new TransientStorageFailure(1, self::TENANT_LOCK_MESSAGE);
             }
@@ -663,7 +669,7 @@ final readonly class DbalShortLinkStore implements ShortLinkStoreInterface
         // A bounded wait (rule 9): lock_timeout for this transaction only. A timeout (55P03) aborts the transaction or
         // the savepoint, whose rollback also restores the setting; on success it is restored at once.
         $previous = $connection->fetchOne("SELECT current_setting('lock_timeout')");
-        $connection->fetchOne("SELECT set_config('lock_timeout', ?, true)", [(max(1, $this->tenantLockTimeout) * 1000) . 'ms']);
+        $connection->fetchOne("SELECT set_config('lock_timeout', ?, true)", [($timeout * 1000) . 'ms']);
         $connection->fetchOne('SELECT pg_advisory_xact_lock(CAST(? AS BIGINT))', [(int) hexdec(substr($hash, 0, 15))], [ParameterType::INTEGER]);
         $connection->fetchOne("SELECT set_config('lock_timeout', ?, true)", [$this->text($previous)]);
     }
