@@ -56,6 +56,9 @@ the Twig blocks are a semver commitment since then.
   with, and a save over a newer one is refused with what changed.
 - **The dialog form from UiKit.** `ui/_form_fragment.html.twig` prints the form row by row like UiKit's form page. When
   UiKit offers that fragment, the bundle uses it; the block names stay.
+- **Refuse a wrong code length at once.** A `code.random_length` outside 6 to 16 that comes from an environment variable
+  is refused only after a code was generated, which takes very long for an absurd number. Planned: `CodeGenerator` checks
+  the length before it generates anything.
 
 ## Out of scope
 

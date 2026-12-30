@@ -29,8 +29,9 @@ From **1.2.0**:
 composer update nowo-tech/short-link-bundle --with-dependencies
 ```
 
-No migration. The configuration of 1.2.0 stays valid, and every setting keeps coming from it unless you set
-`runtime_settings.source: instance_settings`. These changes reach every host, with or without that option:
+No migration. The configuration of 1.2.0 stays valid, except a literal duration over 1000 years (`code.quarantine`,
+`click_log.retention`, `click_log.rollup.retention`), which is now refused when the container is built. Every setting
+keeps coming from it unless you set `runtime_settings.source: instance_settings`. These changes reach every host, with or without that option:
 
 - **Status codes of the create page.** A custom code that is not available and a full plan answer 409 instead of 422 (and
   instead of 200 when the plan was already full). Check functional tests and monitoring that expect 422 there.
@@ -45,6 +46,9 @@ No migration. The configuration of 1.2.0 stays valid, and every setting keeps co
   page that uses it, and no longer on the other pages. The commands do not need these four. Two others are new for a
   command, because the retention is now checked on every run: `nowo:short-link:purge` also needs the variable of
   `click_log.rollup.lag_days`, and `nowo:short-link:rollup` the one of `click_log.rollup.retention`.
+- **Numbers kept in range.** A value from an environment variable outside these limits is replaced by the nearest one:
+  `quota.lock_timeout` 1 to 300, `click_log.rollup.referrer_top_n` 1 to 500, and at most 64 for the IPv6 prefixes
+  (`click_log.ipv6_prefix`, `redirect.rate_limit.ipv6_prefix`).
 - **Template overrides.**
   - A full copy of `ui/list.html.twig` or `ui/stats.html.twig` keeps working: the links open the pages. Add the block
     `nowo_short_link_form_dialog` to get the dialog.
