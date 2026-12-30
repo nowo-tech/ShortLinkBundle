@@ -1,22 +1,22 @@
-# Short-link bundle (ShortLinkBundle). Contract v1.0 for symfony-beacon spec 230 Block A
+# Short-link bundle (ShortLinkBundle). Contract v1.0 for host application spec 230 Block A
 
-Status 2026-11-12: **v1.0.** The owner answered Q-O1 to Q-O15 (§15) and Symfony Beacon answered Q-B1 to Q-B13 (§16);
+Status 2026-11-12: **v1.0.** The owner answered Q-O1 to Q-O15 (§15) and the host application answered Q-B1 to Q-B13 (§16);
 the answers are recorded in §17. The slices of §13 build the bundle; `docs/ROADMAP.md` tracks them.
 
 Release status 2026-11-23: slices S0 to S5 are released (0.1.0 to 0.3.0); later minors up to **0.8.0**. 1.0.0 waits for
 the **Audit** row of §13 (REQ audit at 100 %, REQ-SEC-004 audit of the candidate, owner OK); see `docs/ROADMAP.md`.
 
-- Source: Beacon spec `230-short-links-and-email-tracking` (Symfony Beacon, private)
+- Source: host application spec `230-short-links-and-email-tracking` (the host application, private)
   Block A (FR-001 to FR-003, SC-002, SC-003 redirect half, SC-004), task T002, owner decision **D-20261112-16**
   (`docs/DECISIONS.md`: public short links per organization, targets through OutboundUrlGuard, plan module with a
   limit, truncated IP, UA family, 90-day retention, "bundles first").
-- Beacon request (relayed by the coordinator 2026-11-12): multitenant by tenant key; random base62 code of 7 or custom
+- host application request (relayed by the coordinator 2026-11-12): multitenant by tenant key; random base62 code of 7 or custom
   `[a-z0-9-]{3,32}` unique per instance; reserved words; kinds (`manual`, `email` with send id and link label /
   position); public `GET /s/{code}`; click log + daily rollup + P90D purge; stats API; host access port (view / manage
   per tenant); embeddable UI on UiKit + FormKit (list, create / edit, stats with chart, CSV); plan-limit hook; p95 < 20 ms
   on the redirect; GDPR.
 - Block B (pixel, link rewriting) is **not** in this bundle: it lives in MailKitBundle's tracking ports (T001). This
-  bundle only gives MailKit / Beacon a PHP API to create `email`-kind links in bulk and to read their clicks per send.
+  bundle only gives MailKit / the host application a PHP API to create `email`-kind links in bulk and to read their clicks per send.
 - House bars from the first PR: REQ-ARCH-001 (standard Symfony default, DDD opt-in, rule 3 strict: own VO per port, no
   Symfony / Doctrine / HTTP types in public ports, events or VOs), REQ-RUNTIME-002 (FrankenPHP worker, kernel reset
   false), 100 % of the applicable REQs of `BUNDLES_FULL_SPECS_DETAILS.md` before 1.0.0 (`BUNDLES_FIX_RULES.md`, "New
@@ -39,7 +39,7 @@ the **Audit** row of §13 (REQ audit at 100 %, REQ-SEC-004 audit of the candidat
 - [5. Data model (bundle-owned; the host references links by id)](#5-data-model-bundle-owned-the-host-references-links-by-id)
   - [5.1 `nowo_short_link` (ORM entity `ShortLink`, XML mapping default + attribute twin)](#51-nowo_short_link-orm-entity-shortlink-xml-mapping-default--attribute-twin)
   - [5.2 Click tables (DBAL, created by a `postGenerateSchema` listener; no ORM entity)](#52-click-tables-dbal-created-by-a-postgenerateschema-listener-no-orm-entity)
-  - [5.3 Rollup algorithm (`nowo:short-link:rollup`, Beacon runs it daily)](#53-rollup-algorithm-nowoshort-linkrollup-beacon-runs-it-daily)
+  - [5.3 Rollup algorithm (`nowo:short-link:rollup`, the host application runs it daily)](#53-rollup-algorithm-nowoshort-linkrollup-the-host-application-runs-it-daily)
 - [6. Codes](#6-codes)
   - [6.1 Random codes](#61-random-codes)
   - [6.2 Custom codes](#62-custom-codes)
@@ -61,7 +61,7 @@ the **Audit** row of §13 (REQ audit at 100 %, REQ-SEC-004 audit of the candidat
   - [14.1 For the REQ-SEC-004 audit (checklist handed to the auditor)](#141-for-the-req-sec-004-audit-checklist-handed-to-the-auditor)
   - [14.2 REQ applicability (100 % before 1.0.0; N/A recorded with a reason)](#142-req-applicability-100--before-100-na-recorded-with-a-reason)
 - [15. Questions for the owner (Q-O)](#15-questions-for-the-owner-q-o)
-- [16. Questions for Beacon (Q-B)](#16-questions-for-beacon-q-b)
+- [16. Questions for the host application (Q-B)](#16-questions-for-the-host-application-q-b)
 - [17. Answers (2026-11-12) — contract v1.0](#17-answers-2026-11-12--contract-v10)
 
 ## 0. Findings that shaped the contract
@@ -86,7 +86,7 @@ the **Audit** row of §13 (REQ audit at 100 %, REQ-SEC-004 audit of the candidat
 | Composer | `nowo-tech/short-link-bundle` |
 | GitHub | `nowo-tech/ShortLinkBundle` (REQ-DOCS-014), public, MIT; owner registers Packagist once S0 is on `main` |
 | Namespace / class | `Nowo\ShortLinkBundle` / `NowoShortLinkBundle`; config root `nowo_short_link`; Twig namespace `@NowoShortLink` (REQ-TWIG-002); translation domain `NowoShortLinkBundle` (REQ-I18N-003) |
-| First tag | 0.x per slice for Beacon integration, **1.0.0** after audit (Q-O2) |
+| First tag | 0.x per slice for the host application integration, **1.0.0** after audit (Q-O2) |
 | PHP / Symfony | `>=8.2 <8.7`; `^7.4 \|\| ^8.0` (REQ-SF-001); demos Symfony 7.4 + 8.1 on FrankenPHP worker (REQ-DEMO-002/010/012) |
 | Runtime deps | `doctrine/dbal ^4.0` (0.6.0; DBAL 3 dropped), `doctrine/orm ^3.7`, `doctrine/doctrine-bundle ^2.8 \|\| ^3.0`, `symfony/{framework-bundle,http-kernel,routing,config,dependency-injection,event-dispatcher,clock,console,form,validator,translation,twig-bundle,rate-limiter,uid}`, `symfony/security-bundle` (default role-based access), `twig/extra-bundle ^3.12`, `nowo-tech/ui-kit-bundle ^2.49` and `nowo-tech/form-kit-bundle ^2.22` (Q-O4), `nowo-tech/outbound-url-guard-bundle ^1.5` (Q-O3), `psr/log`, `psr/clock` |
 | Suggest | `symfony/messenger` (click write mode `messenger`), `symfony/lock` (exact plan limit under concurrency) |
@@ -112,7 +112,7 @@ Host UI (opt-in routes, UiKit scaffolds + FormKit) ─▶ ShortLinkManager (crea
                                                       ├─ save guard: basic + OutboundUrlGuard with DNS + denylist
                                                       └─ events after commit (ids)
 Console: rollup (daily) · purge (raw P90D, tombstones) · recheck (targets)  ─▶ nowo_short_link_click_daily
-Stats: ShortLinkStatsReaderInterface (PHP) ─▶ UI page with chart, CSV export; Beacon E-mail log per send
+Stats: ShortLinkStatsReaderInterface (PHP) ─▶ UI page with chart, CSV export; host application e-mail log per send
 ```
 
 The bundle owns codes, targets, the redirect, the click log, rollups, purge and the UI. The host owns tenants, who may
@@ -278,7 +278,7 @@ such as MailKit pass a system flag via `CreateShortLink::$system`, documented).
 | `ShortLinkClickedEvent` | id, tenant, kind, source ref, occurredAt, machine, ua family, country (no IP, no referrer). Dispatched by the recorder after the click row is written (after the response) |
 | `ShortLinkTargetRefusedEvent` | tenant, stage, refusal, target host (no full URL), id when known. For abuse monitoring |
 
-Beacon's audit log subscribes to them (Q-B9). Events are plain classes (no Symfony `Event` base in the domain; the
+The host application's audit log subscribes to them (Q-B9). Events are plain classes (no Symfony `Event` base in the domain; the
 dispatcher bridge wraps them).
 
 **Delivery of events (audit ZJM).** A write made outside a transaction announces its events when the call returns.
@@ -480,7 +480,7 @@ documented DDL on MySQL 8, MariaDB 10.11, PostgreSQL 16 and SQLite, with and wit
 listener also renames indexes (longest fixed name `idx_short_link_daily_tenant` = 27 chars, ≤ 64 with a 30-char
 prefix, checked in the container).
 
-### 5.3 Rollup algorithm (`nowo:short-link:rollup`, Beacon runs it daily)
+### 5.3 Rollup algorithm (`nowo:short-link:rollup`, the host application runs it daily)
 
 1. Days to roll: every day `D` from the oldest raw day not in `rollup_day` (bounded by the retention cutoff) up to
    yesterday (UTC), plus the last `lag_days` days again (late Messenger writes).
@@ -603,7 +603,7 @@ array pool (a regression guard, not the production number).
 |---|---|
 | Save (create, update, enable) | `TargetUrl` VO rules; scheme http/https; no userinfo; length; self path (`own_hosts` + `self_paths`, no chains through `/s/`); `OutboundUrlGuard::inspect($url, allowPrivate: false, resolveDns: save_resolve_dns)` (private, link-local, loopback, CGNAT, metadata names and literals, unresolvable); denylist |
 | Redirect | Same minus DNS (`resolveDns: false`) and with the denylist's cheap path |
-| Recheck (`nowo:short-link:recheck --batch=500`) | Save checks with DNS over active links (keyset); a refused link is disabled with `disabled_reason = recheck_refused` + `ShortLinkStateChangedEvent`; Beacon schedules it daily (Q-O12) |
+| Recheck (`nowo:short-link:recheck --batch=500`) | Save checks with DNS over active links (keyset); a refused link is disabled with `disabled_reason = recheck_refused` + `ShortLinkStateChangedEvent`; the host application schedules it daily (Q-O12) |
 
 - `guard: basic` (no OutboundUrlGuard) is allowed only when the host says so; then hostnames resolving to private
   addresses are not caught (documented, warning at container build).
@@ -639,13 +639,13 @@ Out of scope v1 (spec 230): custom domains per tenant, QR codes, UTM builder, A/
 ## 10. GDPR
 
 - Personal data in raw clicks: truncated IP, UA family, referrer host, country, time. Pseudonymous; legal basis is the
-  host's (Beacon: legitimate interest + opt-out for e-mail kind). Raw retention P90D (purge command); rollups hold no
+  host's (the host application: legitimate interest + opt-out for e-mail kind). Raw retention P90D (purge command); rollups hold no
   personal data and are kept while the link exists, then deleted with the link when its tombstone is purged after
   `code.quarantine`.
 - No raw IP, full UA, cookie, fingerprint or user id is ever stored. GPC honoured (Q-O10).
 - `created_by` / `updated_by` are personal data of the host's users: `anonymiseActor()`.
 - E-mail kind: the recipient is identified only through the host's `source_ref` (send); `exportSource()` /
-  `eraseSource()` let Beacon include or delete them in its personal-data export / erasure (spec 230 FR-008).
+  `eraseSource()` let the host application include or delete them in its personal-data export / erasure (spec 230 FR-008).
 - Tenant deletion: `eraseTenant()` deletes every click and rollup row of the tenant and turns its links into
   tombstones (target, title, source and metadata blanked, tenant `~erased`, actors null) until the quarantine ends, so
   the codes cannot be taken over (Q-O7); the purge command then hard-deletes them.
@@ -697,7 +697,7 @@ Every slice is one PR on the new repo (after Q-O1), green `make release-check` a
 | **S4** UI | List, create / edit, disable / enable / delete, stats with chart + breakdowns, CSV; translations en + es; Twig blocks; access + tenant context; quota display | Functional per profile: anonymous, viewer, manager, other tenant (404 everywhere), quota full; CSRF missing / wrong on every POST; XSS and CSV-injection fixtures; pagination budget (≤ 4 queries per list page, REQ-PERF-001); a11y table fallback of the chart; Playwright e2e (create → open `/s/` → stats shows 1 click → CSV) with screenshots (REQ-DEMO-013) |
 | **S5** docs + hardening | USAGE, CONFIGURATION, ARCHITECTURE (ports, both host kinds), SECURITY, PRIVACY, PERFORMANCE, UPGRADING, FRANKENPHP-WORKER-AUDIT, DEMO-FRANKENPHP, README screenshots, Spec Kit deep baseline (REQ-SPECKIT-003) | `bundle-req-audit`: 100 % of applicable REQs ✅, every N/A justified (§14.2) |
 | **Audit** | REQ-SEC-004 audit (immediate: public unauthenticated endpoint + permission port), fixes, re-audit only if behaviour changes; `bundle-req-audit` | Pass + owner OK → 1.0.0 (release standing OK applies once audited) |
-| Beacon | T003–T005 adopt (Q-B answers); MailKit T001 uses `createMany()` / `bySource()` | Beacon's plan; the bundle waits for nothing in Beacon |
+| The host application | T003–T005 adopt (Q-B answers); MailKit T001 uses `createMany()` / `bySource()` | The host application's plan; the bundle waits for nothing in the host application |
 
 ## 14. Audit points
 
@@ -739,7 +739,7 @@ Every slice is one PR on the new repo (after Q-O1), green `make release-check` a
 | # | Question | Recommendation | If not |
 |---|---|---|---|
 | Q-O1 | Name and repo: `ShortLinkBundle`, package `nowo-tech/short-link-bundle`, public MIT `nowo-tech/ShortLinkBundle`? May the repo be created when S0 is ready? | **Yes.** One feature, so no "Kit" suffix (Kit = toolbox: UiKit, FormKit, AuthKit, NotifyKit); clear in Packagist search; distinct from `UxLinkBundle` | `ShortLinkKitBundle` / `short-link-kit-bundle` if you prefer the Kit family for every new bundle with UI |
-| Q-O2 | Tags: 0.x per slice (Beacon integrates early, as ApiToken) and 1.0.0 after the audit, or no tag until 1.0.0? | **0.x per slice, 1.0.0 after SEC-004 + REQ audit.** Beacon 1.153 can start T003 on 0.2 | Beacon waits for 1.0.0 (or uses a VCS dev branch) |
+| Q-O2 | Tags: 0.x per slice (the host application integrates early, as ApiToken) and 1.0.0 after the audit, or no tag until 1.0.0? | **0.x per slice, 1.0.0 after SEC-004 + REQ audit.** the host application 1.153 can start T003 on 0.2 | The host application waits for 1.0.0 (or uses a VCS dev branch) |
 | Q-O3 | `nowo-tech/outbound-url-guard-bundle` as a hard requirement? | **Yes.** Safe by default (DNS check at save) for every host; it is ours and small | Suggest only; built-in basic guard catches literals but not hostnames resolving to private addresses (warning at build) |
 | Q-O4 | UiKit + FormKit as hard requirements (UI is opt-in at runtime)? | **Yes**, like UptimeMonitor / HttpLog / Wiki; standardise goal | Suggest; the UI routes refuse to load without them |
 | Q-O5 | Stats chart: add a generic server-side SVG bar chart component to **UiKit** (reusable by HttpLog, ReportKit, Uptime), or keep it inside this bundle? | **UiKit component** (no JS, CSP-safe, table fallback), a UiKit minor before S4; the bundle shows the table until it ships | Bundle-local SVG partial (an override the inventory will count) |
@@ -748,43 +748,43 @@ Every slice is one PR on the new repo (after Q-O1), green `make release-check` a
 | Q-O8 | Custom codes: lowercase `[a-z0-9-]{3,32}` with no leading / trailing / double hyphen; lookup exact only (`/s/Launch` → 404, not `launch`)? | **Yes to both.** Fewer look-alike codes; one simple rule; random codes are case-sensitive anyway | Allow any hyphen placement (spec text literally) and / or case-insensitive fallback for custom codes |
 | Q-O9 | Random codes: base62 as the spec says, and skip codes containing a small offensive-word list (en + es)? | **Base62 + blocklist on.** Base62 keeps the spec; the blocklist avoids embarrassing generated codes at no cost | Base58 (no `0 O I l`) for printed links; or no blocklist |
 | Q-O10 | `Sec-GPC: 1` (Global Privacy Control) on a click: count it but store nothing else (no IP prefix, UA, referrer, country)? | **Yes.** Aggregate counts stay right, the visitor's signal is respected (good for the RAT text) | Ignore GPC (same row for everyone) |
-| Q-O11 | Click write default: after the response (`kernel.terminate`), with `messenger` and `sync` as options? | **Terminate.** Keeps the 20 ms budget without needing a Messenger transport; Beacon may switch to Messenger | Messenger by default (needs a transport on every host) or sync |
+| Q-O11 | Click write default: after the response (`kernel.terminate`), with `messenger` and `sync` as options? | **Terminate.** Keeps the 20 ms budget without needing a Messenger transport; the host application may switch to Messenger | Messenger by default (needs a transport on every host) or sync |
 | Q-O12 | DNS: full check at save; on redirect only literal checks + denylist (no DNS, for p95 < 20 ms); plus a daily `recheck` command that disables links whose target now fails? | **Yes.** DNS on the hot path would cost up to 2 s and adds nothing for a browser redirect | DNS on every redirect (breaks SC-003) or no recheck |
 | Q-O13 | Public HTTP JSON API (links CRUD + stats, `/short-links/v1`, OpenAPI) in 1.0? | **No.** 1.0 ships the PHP API (`ShortLinkManagerInterface`, `ShortLinkStatsReaderInterface`), the UI and CSV; a versioned API, disabled by default, in a later minor when a client needs it (smaller audited surface) | Include it in 1.0, disabled by default, auth via the host (ApiToken) |
 | Q-O14 | Mapping and ids: XML default + attribute twin, UUIDv7 string(36) binary ids, DBAL click tables (as the 221 decisions and HttpLog)? | **Yes**, consistency with ApiToken / NotifyKit / ReportKit | Attribute only, or binary UUID columns |
 | Q-O15 | Machine clicks (bots, link previews, e-mail scanners): stored with a flag and shown apart, excluded from the main count? | **Yes**, same as spec 230's machine opens | Count everything together, or drop machine clicks entirely |
 
-## 16. Questions for Beacon (Q-B)
+## 16. Questions for the host application (Q-B)
 
 | # | Question | Recommendation |
 |---|---|---|
 | Q-B1 | Tenant key | Organization UUID (36 chars) as `TenantKey`; `ShortLinkTenantContextInterface` reads the organization of the current organization page |
 | Q-B2 | Permissions mapping | `View` = `organization.short_links.view`, `Manage` = `organization.short_links.manage` (spec 163/165 permission sets); `currentActor()` = user UUID |
 | Q-B3 | Plan limit | `ShortLinkQuotaInterface` from plan module *Short links* (spec 180): limit on `manual` links only; `email` links are not counted (`counted: false`). Install `symfony/lock` with the existing lock store so the limit is exact. Confirm |
-| Q-B4 | UI mount | Import UI routes under `/organizations/{organization}/short-links` in the organization layout (UiKit), menu + breadcrumbs in Beacon; `ui.page_size` 25 |
-| Q-B5 | Rate-limit pool and proxies | A Redis (or APCu) cache pool for `redirect.rate_limit.cache_pool`; `trusted_proxies` limited to Beacon's real proxy range (otherwise `X-Forwarded-For` spoofing defeats the per-IP limits). Default limits 20 misses / 120 hits per minute per IP; confirm or give numbers |
-| Q-B6 | Reserved words | Built-in list (§6.3) plus Beacon's top-level route segments and brand words (`beacon`, `nowo`, …); give the list or let the bundle derive nothing (recommended: Beacon passes a static list) |
-| Q-B7 | Denylist source | Beacon implements `TargetDenylistInterface` with its existing denylist (instance settings) cached in memory per worker **with an explicit version check per request** (worker-safe) or reads a host cache; Safe Browsing API later. Which source exists today? |
-| Q-B8 | `public_base_url` and route | `/s/{code}` on the main Beacon host, outside the locale prefix and outside any stateful firewall rule that would start a session; `public_base_url` = Beacon's canonical URL so Messenger-sent e-mails get absolute short URLs. `own_hosts` = Beacon hosts |
+| Q-B4 | UI mount | Import UI routes under `/organizations/{organization}/short-links` in the organization layout (UiKit), menu + breadcrumbs in the host application; `ui.page_size` 25 |
+| Q-B5 | Rate-limit pool and proxies | A Redis (or APCu) cache pool for `redirect.rate_limit.cache_pool`; `trusted_proxies` limited to the host application's real proxy range (otherwise `X-Forwarded-For` spoofing defeats the per-IP limits). Default limits 20 misses / 120 hits per minute per IP; confirm or give numbers |
+| Q-B6 | Reserved words | Built-in list (§6.3) plus the host application's top-level route segments and brand words (`host`, `nowo`, …); give the list or let the bundle derive nothing (recommended: the host application passes a static list) |
+| Q-B7 | Denylist source | The host application implements `TargetDenylistInterface` with its existing denylist (instance settings) cached in memory per worker **with an explicit version check per request** (worker-safe) or reads a host cache; Safe Browsing API later. Which source exists today? |
+| Q-B8 | `public_base_url` and route | `/s/{code}` on the host application's main host, outside the locale prefix and outside any stateful firewall rule that would start a session; `public_base_url` = the host application's canonical URL so Messenger-sent e-mails get absolute short URLs. `own_hosts` = the host application hosts |
 | Q-B9 | Audit trail | Subscribe to `ShortLinkCreated/Updated/StateChanged/Deleted/TargetRefused` for the organization audit log (target host only, no full URL) |
-| Q-B10 | E-mail kind | MailKit's link rewriter (T001) calls `createMany()` with `kind: email`, `LinkSource{ref: send id, label, position}`, `system: true`; credential-bearing links are never passed (Beacon's allowlist). E-mail links never expire by default (old e-mails keep working); is a lifetime wanted (e.g. 2 years, then 404)? Recommended: no expiry |
+| Q-B10 | E-mail kind | MailKit's link rewriter (T001) calls `createMany()` with `kind: email`, `LinkSource{ref: send id, label, position}`, `system: true`; credential-bearing links are never passed (the host application's allowlist). E-mail links never expire by default (old e-mails keep working); is a lifetime wanted (e.g. 2 years, then 404)? Recommended: no expiry |
 | Q-B11 | E-mail log and GDPR | Development → E-mail log reads `bySource()`; personal-data export calls `exportSource()` per send of the user, erasure calls `eraseSource()`; opt-out users get no email links at all (MailKit side) |
-| Q-B12 | Schedules | Daily `nowo:short-link:rollup`, `nowo:short-link:purge`, `nowo:short-link:recheck` in Beacon's maintenance schedule (the bundle ships no scheduler); retention P90D as decided |
-| Q-B13 | Country | Is GeoIP configured in Beacon? If yes, implement `ClickCountryResolverInterface` with a local database (no HTTP lookups); otherwise leave the null resolver and the country column empty |
+| Q-B12 | Schedules | Daily `nowo:short-link:rollup`, `nowo:short-link:purge`, `nowo:short-link:recheck` in the host application's maintenance schedule (the bundle ships no scheduler); retention P90D as decided |
+| Q-B13 | Country | Is GeoIP configured in the host application? If yes, implement `ClickCountryResolverInterface` with a local database (no HTTP lookups); otherwise leave the null resolver and the country column empty |
 
 ## 17. Answers (2026-11-12) — contract v1.0
 
 **Owner (Q-O1..Q-O15): all as recommended.** Repo `nowo-tech/ShortLinkBundle` created public by the coordinator; owner registers `nowo-tech/short-link-bundle` on Packagist once S0 is on `main`.
 
-**Beacon (Q-B1..Q-B13):**
-- Q-B1 tenant key = organization UUID. Beacon's route parameter is `uuid` (e.g. `/organizations/{uuid}/...`), not `organization`.
-- Q-B2 as recommended (`organization.short_links.view` / `.manage`; actor = user UUID); Beacon creates the permissions.
+**The host application (Q-B1..Q-B13):**
+- Q-B1 tenant key = organization UUID. The host application's route parameter is `uuid` (e.g. `/organizations/{uuid}/...`), not `organization`.
+- Q-B2 as recommended (`organization.short_links.view` / `.manage`; actor = user UUID); the host application creates the permissions.
 - Q-B3 quota only on manual links; `symfony/lock` 8.1 installed with Redis store (framework.lock default) → use the default lock factory.
-- Q-B4 UI at `/organizations/{uuid}/short-links` (param `uuid`, `Requirement::UUID`), organization layout; Beacon adds menu/breadcrumbs/page-edge; page_size 25. → the UI route prefix and the tenant route parameter name must be configurable.
-- Q-B5 rate limiter pool configurable, Beacon uses `cache.rate_limiter`; do not touch trusted_proxies; 20 misses / 120 hits per minute per IP OK.
-- Q-B6 config parameter `reserved_codes` (list) supplied by the host; the bundle also refuses codes starting with `_` or `.` on its own. Beacon list: account accounts admin api autocomplete billing build chat dashboard developer files health hooks invitation legal locale login logout manual mcp metrics offline organization organizations projects register reset-password search secret settings setup share status tasks time time-track tools uptime uptime-push wiki working-time beacon nowo nowo-tech s e.
-- Q-B7 no target denylist exists today; Beacon implements `TargetDenylistInterface` over a new Instance Settings host list (cached per worker with version) + wires OutboundUrlGuard. An optional external-feed adapter may ship but is not used in v1.
-- Q-B8 `/s/{code}` on the main host, no locale prefix, stateless PUBLIC_ACCESS firewall (Beacon adds it); `public_base_url` = `%env(DEFAULT_URI)%`; own_hosts = DEFAULT_URI host (+ localhost in dev).
-- Q-B9 Beacon subscribes to the five events (target host only).
+- Q-B4 UI at `/organizations/{uuid}/short-links` (param `uuid`, `Requirement::UUID`), organization layout; the host application adds menu/breadcrumbs/page-edge; page_size 25. → the UI route prefix and the tenant route parameter name must be configurable.
+- Q-B5 rate limiter pool configurable, the host application uses `cache.rate_limiter`; do not touch trusted_proxies; 20 misses / 120 hits per minute per IP OK.
+- Q-B6 config parameter `reserved_codes` (list) supplied by the host; the bundle also refuses codes starting with `_` or `.` on its own. The host application list: account accounts admin api autocomplete billing build chat dashboard developer files health hooks invitation legal locale login logout manual mcp metrics offline organization organizations projects register reset-password search secret settings setup share status tasks time time-track tools uptime uptime-push wiki working-time beacon nowo nowo-tech s e.
+- Q-B7 no target denylist exists today; the host application implements `TargetDenylistInterface` over a new Instance Settings host list (cached per worker with version) + wires OutboundUrlGuard. An optional external-feed adapter may ship but is not used in v1.
+- Q-B8 `/s/{code}` on the main host, no locale prefix, stateless PUBLIC_ACCESS firewall (the host application adds it); `public_base_url` = `%env(DEFAULT_URI)%`; own_hosts = DEFAULT_URI host (+ localhost in dev).
+- Q-B9 the host application subscribes to the five events (target host only).
 - Q-B10 `createMany()` kind email, `LinkSource{send id, label, position}`, system true, no credentials, no expiry by default. **Additional: dedupe by (send ref, position)** so a retried send does not duplicate links; email links never count in any quota and never appear in the manual UI.
 - Q-B11 as recommended. Q-B12 as recommended (MaintenanceSchedule daily; P90D). Q-B13 no GeoIP → null resolver.

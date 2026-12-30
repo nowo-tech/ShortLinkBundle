@@ -1,6 +1,6 @@
 # Roadmap
 
-The bundle is built slice by slice from [CONTRACT.md](CONTRACT.md) §13 (contract v1.0, owner and Beacon answers in
+The bundle is built slice by slice from [CONTRACT.md](CONTRACT.md) §13 (contract v1.0, owner and the host application answers in
 §17). Each slice is one pull request with tests, docs and a green CI; 0.x tags per slice after their audit (Q-O2),
 **1.0.0** after the REQ-SEC-004 audit and the `bundle-req-audit` at 100 % of the applicable REQs.
 
@@ -30,7 +30,7 @@ Status on 2026-11-23: latest tag **v0.8.0**, no open pull requests, nothing merg
 | Version | Content | Status |
 | --- | --- | --- |
 | 0.3.0 | REQ sweep: `@NowoShortLinkBundle` Twig namespace, `#[AsMessageHandler]`, `#[Route]` attributes (#12, #13, #15) | Released (0.3.0) |
-| 0.4.0 | `target.allow_own_host` (Beacon C4), audit SX hardening (#16; upgrade note #14) | Released (0.4.0) |
+| 0.4.0 | `target.allow_own_host` (the host application C4), audit SX hardening (#16; upgrade note #14) | Released (0.4.0) |
 | 0.5.0 | REQ-RUNTIME-003: 409 + `CONFLICT_*` codes, transaction-doctrine runner, `docs/CONCURRENCY.md` (#17) | Released (0.5.0) |
 | 0.6.0 | One live link per source (UK-SL-2), DBAL ^4 (#18) | Released (0.6.0) |
 | 0.7.0 | Usage count and source retention ports (#22); demo in the UiKit platform shell (#21) | Released (0.7.0) |

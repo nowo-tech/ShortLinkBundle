@@ -3,7 +3,7 @@
 **Feature Branch**: `001-baseline`
 **Created**: 2026-11-12
 **Status**: Baseline (S0 scaffold, S1 domain + persistence, S2 redirect)
-**Input**: Contract v1.0 for spec 230 Block A ([`docs/CONTRACT.md`](../../docs/CONTRACT.md)), owner and Beacon answers
+**Input**: Contract v1.0 for spec 230 Block A ([`docs/CONTRACT.md`](../../docs/CONTRACT.md)), owner and the host application answers
 of 2026-11-12 (§17).
 
 Related: [`docs/SPEC-DRIVEN-DEVELOPMENT.md`](../../docs/SPEC-DRIVEN-DEVELOPMENT.md),
@@ -14,7 +14,7 @@ Related: [`docs/SPEC-DRIVEN-DEVELOPMENT.md`](../../docs/SPEC-DRIVEN-DEVELOPMENT.
 
 S0 guarantees: the bundle registers in a standard Symfony host with zero configuration; the configuration root
 `nowo_short_link` is strict (unknown keys and invalid values are refused with the path in the message) and already holds
-every key of the contract plus the Beacon additions (`ui.tenant_route_parameter`, `target.denylist.provider`); S0
+every key of the contract plus the host application additions (`ui.tenant_route_parameter`, `target.denylist.provider`); S0
 registers no service, route, listener or table, whatever the configuration says; the container parameters
 `nowo_short_link.redirect_path_prefix`, `nowo_short_link.ui_enabled`, `nowo_short_link.ui_path_prefix`,
 `nowo_short_link.table_prefix` and `nowo_short_link.config` exist.

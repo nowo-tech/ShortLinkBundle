@@ -108,7 +108,7 @@ From contract §9. Each threat names the control and the slice that ships it.
   (`target_host`, `kind`, `dimension`, `country`, the click attributes) are deliberately left out: they are filtered
   and displayed, never used as a key. The declaration is checked in this bundle's own CI
   (`ExactKeyColumnsGateTest`, MySQL 8.4 + MariaDB 11.4).
-- **`target.allow_own_host` (Beacon re-audit C4, 0.4.0):** opt-in; when on, a target whose
+- **`target.allow_own_host` (the host application re-audit C4, 0.4.0):** opt-in; when on, a target whose
   `scheme://host:port` equals the origin of `public_base_url` or an exact `own_hosts` entry on its default port skips
   OutboundUrlGuard and the denylist (intended for intranet / `localhost` deployments linking to their own pages). The
   `Host` header is never consulted (spoofable without `framework.trusted_hosts`, absent on the CLI and in Messenger), so
