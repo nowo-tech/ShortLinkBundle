@@ -131,8 +131,9 @@ Keys read at runtime accept an env placeholder (`%env(…)%`, integers as `%env(
 `quota.default_limit`, `code.quarantine`, `click_log.retention`, `click_log.rollup.retention`, the rate-limit
 `interval` and `limit` keys, `ui.tenant_route_parameter`, `ui.page_size` and the other integers, `code.reserved`,
 `target.self_paths`, `target.own_hosts` and `target.denylist.hosts`. Their value is checked when it is read; a
-retention that cannot be applied makes the purge fail without deleting anything. `click_log.retention` is resolved only
-when the purge or the rollup runs, or the settings page shows it. `redirect.path_prefix`, `ui.path_prefix`,
+retention that cannot be applied makes the purge fail without deleting anything. The settings of the port below are
+resolved one by one, when each is asked for: the purge and the rollup do not need the variables of the pages, nor the
+pages the one of `click_log.retention`. `redirect.path_prefix`, `ui.path_prefix`,
 `doctrine.table_prefix`, `target.allow_own_host` and `runtime_settings.source` are used while the container and the
 routes are compiled and refuse an env placeholder.
 
@@ -177,15 +178,17 @@ them too, so your own provider can decide them (below).
   recomputes none.
 - **Each value is read when it is asked for.** The limits come from the configuration, so asking for one never reads the
   store: creating a link makes no settings query.
-- **When the store cannot be read** the configured value applies, with one warning: the exception class, never the
-  message. The retention is then unusable (as above), because the configured one could be shorter than the stored one.
+- **When the store cannot be read** the page size and the days of the statistics fall back to the configured value. The
+  retention does not: it is unusable (as above), because the configured one could be shorter than the stored one. A
+  warning names the setting, what happens to it and the exception class, never the message.
 - **Two failures are rethrown** instead: a lock conflict, and any failure while a transaction is open on the connection of
   the bundle. The transaction may already be lost, and going on would hide the cause behind the next statement
   ([CONCURRENCY.md](CONCURRENCY.md)).
 - **Environment variables.** The section resolves none when it is registered or asked for its fields, so the cache warm-up
-  and the settings of other sections never need one. When the settings page cannot resolve a configured value, for example
-  because its variable exists only where the purge runs, the help text appears without the value. Saving a retention needs
-  the variables of `click_log.rollup.lag_days` and `click_log.rollup.retention`, because it is checked against them.
+  and the settings of other sections never need one. When a configured value cannot be resolved or used on the settings
+  page, for example because its variable exists only where the purge runs, the help text appears without the value. A
+  retention is checked against `click_log.rollup.lag_days` and `click_log.rollup.retention`: when one of them is not
+  available or is wrong there, the form says that the retention could not be checked and saves nothing.
 
 To serve the values from somewhere else, alias the port to your own service; `runtime_settings.source` stays `config`:
 

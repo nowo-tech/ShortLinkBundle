@@ -400,15 +400,16 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
      */
     private function registerSettings(ContainerBuilder $container, array $config): void
     {
-        // Its own service behind a closure: an env variable in the retention is resolved when the retention is asked for.
+        // One closure per value: its env variable is resolved when that value is asked for, so a command does not need the
+        // variables of the pages.
         $container->register(ClickRetention::class, ClickRetention::class)->setArguments([$config['click_log']['retention']]);
         $container->register(ConfiguredShortLinkConfigProvider::class, ConfiguredShortLinkConfigProvider::class)->setArguments([
             (new Definition(ShortLinkConfig::class))->setArguments([
                 new ServiceClosureArgument(new Reference(ClickRetention::class)),
-                $config['quota']['default_limit'],
-                $config['ui']['page_size'],
-                $config['ui']['stats_default_days'],
-                $config['ui']['csv_max_days'],
+                new ServiceClosureArgument($config['quota']['default_limit']),
+                new ServiceClosureArgument($config['ui']['page_size']),
+                new ServiceClosureArgument($config['ui']['stats_default_days']),
+                new ServiceClosureArgument($config['ui']['csv_max_days']),
             ]),
         ]);
         $provider = ConfiguredShortLinkConfigProvider::class;

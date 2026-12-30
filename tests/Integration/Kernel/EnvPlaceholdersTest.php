@@ -71,7 +71,7 @@ final class EnvPlaceholdersTest extends KernelTestCase
     {
         $settings = $this->boot(['click_log' => ['retention' => '%env(SL_ONLY_ON_THE_CONSOLE)%'], 'quota' => ['default_limit' => 7]], [])->get(ShortLinkConfigProviderInterface::class);
         self::assertInstanceOf(ShortLinkConfigProviderInterface::class, $settings);
-        self::assertSame(7, $settings->current()->quotaDefaultLimit);
+        self::assertSame(7, $settings->current()->quotaDefaultLimit());
         $this->expectException(EnvNotFoundException::class);
         $settings->current()->clickRetention();
     }

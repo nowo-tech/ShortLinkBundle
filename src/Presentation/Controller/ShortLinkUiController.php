@@ -326,7 +326,7 @@ final readonly class ShortLinkUiController
     {
         $tenant    = $this->tenant(ShortLinkPermission::View);
         $link      = $this->find($tenant, $id);
-        $range     = $this->range($request, $this->forms->createNamed('', StatsRangeType::class), $this->settings->current()->csvMaxDays);
+        $range     = $this->range($request, $this->forms->createNamed('', StatsRangeType::class), $this->settings->current()->csvMaxDays());
         $dimension = $this->text($request->query->get('dimension'));
         $daily     = $dimension === null || $dimension === 'daily' ? $this->stats->daily($tenant, $link->id, $range) : null;
 

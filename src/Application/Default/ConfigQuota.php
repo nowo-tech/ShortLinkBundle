@@ -26,6 +26,6 @@ final readonly class ConfigQuota implements ShortLinkQuotaInterface
      */
     public function limitFor(TenantKey $tenant, LinkKind $kind): ?int
     {
-        return $this->settings->current()->quotaDefaultLimit;
+        return $this->settings->current()->quotaDefaultLimit();
     }
 }

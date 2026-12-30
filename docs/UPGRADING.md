@@ -38,9 +38,10 @@ No migration. The configuration of 1.2.0 stays valid, and every setting keeps co
   than `click_log.rollup.lag_days` + 1 days or longer than `click_log.rollup.retention`. The container already refused
   such literal values; a value from an environment variable used to be applied.
 - **Environment variables.** An `%env()%` in `quota.default_limit`, `ui.page_size`, `ui.stats_default_days` or
-  `ui.csv_max_days` is resolved together with the others when one of them is needed: with a counted create, also on the
-  command line. The one in `click_log.retention` is still resolved only by the purge and the rollup. With the option, the
-  settings page shows the configured values, and leaves out one whose variable does not exist there.
+  `ui.csv_max_days` is resolved later than before: when that value is needed. A missing variable therefore fails on the
+  page that uses it, and no longer on the other pages. The commands do not need these four. Two others are new for a
+  command, because the retention is now checked on every run: `nowo:short-link:purge` also needs the variable of
+  `click_log.rollup.lag_days`, and `nowo:short-link:rollup` the one of `click_log.rollup.retention`.
 - **Template overrides.**
   - A full copy of `ui/list.html.twig` or `ui/stats.html.twig` keeps working: the links open the pages. Add the block
     `nowo_short_link_form_dialog` to get the dialog.

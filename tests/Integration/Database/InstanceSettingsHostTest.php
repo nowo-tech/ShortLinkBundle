@@ -15,6 +15,7 @@ use Nowo\ShortLinkBundle\Domain\Service\ShortLinkManagerInterface;
 use Nowo\ShortLinkBundle\Settings\InstanceSettingsShortLinkConfigProvider;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
 use Nowo\ShortLinkBundle\Settings\ShortLinkSettings;
+use Nowo\ShortLinkBundle\Tests\Fixtures\HostEnvVars;
 use Nowo\ShortLinkBundle\Tests\Fixtures\HostSettingsSection;
 use Nowo\ShortLinkBundle\Tests\Fixtures\QueryCount;
 use Nowo\ShortLinkBundle\Tests\Fixtures\QueryCounter;
@@ -36,6 +37,7 @@ use Symfony\Component\Security\Core\User\UserProviderInterface;
 use Throwable;
 
 use function array_replace_recursive;
+use function in_array;
 use function str_starts_with;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 use function trim;
@@ -50,6 +52,11 @@ final class InstanceSettingsHostTest extends KernelTestCase
     private const LIST = '/t/acme/short-links';
 
     private const SETTINGS = '/admin/settings/sections/short_link';
+
+    private const WRONG = 'not-a-value';
+
+    /** The environment variable SL_VALUE of the next kernel; null = undefined. */
+    private ?string $variable = null;
 
     private TestKernel $kernel;
 
@@ -117,20 +124,27 @@ final class InstanceSettingsHostTest extends KernelTestCase
     }
 
     /**
-     * @return iterable<string, array{array<string, mixed>, string, string}>
+     * Every key that accepts an environment variable, with the variable undefined, empty and wrong, and the settings whose
+     * configured value the page cannot show then.
+     *
+     * @return iterable<string, array{array<string, mixed>, string|null, list<string>, bool, bool}>
      */
-    public static function keysThatAcceptAnEnvironmentVariable(): iterable
+    public static function unusableVariables(): iterable
     {
-        $retention = 'Empty = P60D, the configured value.';
-        $pageSize  = 'Empty = 100, the configured value.';
-        yield 'click_log.retention' => [['click_log' => ['retention' => '%env(SL_MISSING)%']], 'Empty = the configured value.', $pageSize];
-        yield 'click_log.rollup.lag_days' => [['click_log' => ['rollup' => ['lag_days' => '%env(int:SL_MISSING)%']]], $retention, $pageSize];
-        yield 'click_log.rollup.retention' => [['click_log' => ['rollup' => ['retention' => '%env(SL_MISSING)%']]], $retention, $pageSize];
-        // These four are resolved together.
-        yield 'quota.default_limit' => [['quota' => ['default_limit' => '%env(int:SL_MISSING)%']], 'Empty = the configured value.', 'Empty = the configured value.'];
-        yield 'ui.page_size' => [['ui' => ['page_size' => '%env(int:SL_MISSING)%']], 'Empty = the configured value.', 'Empty = the configured value.'];
-        yield 'ui.stats_default_days' => [['ui' => ['stats_default_days' => '%env(int:SL_MISSING)%']], 'Empty = the configured value.', 'Empty = the configured value.'];
-        yield 'ui.csv_max_days' => [['ui' => ['csv_max_days' => '%env(int:SL_MISSING)%']], 'Empty = the configured value.', 'Empty = the configured value.'];
+        $keys = [
+            'click_log.retention'        => [['click_log' => ['retention' => '%env(SL_VALUE)%']], [ShortLinkSettings::CLICK_LOG_RETENTION], true, false],
+            'click_log.rollup.lag_days'  => [['click_log' => ['rollup' => ['lag_days' => '%env(int:SL_VALUE)%']]], [], false, false],
+            'click_log.rollup.retention' => [['click_log' => ['rollup' => ['retention' => '%env(SL_VALUE)%']]], [], false, false],
+            'quota.default_limit'        => [['quota' => ['default_limit' => '%env(int:SL_VALUE)%']], [], true, true],
+            'ui.page_size'               => [['ui' => ['page_size' => '%env(int:SL_VALUE)%']], [ShortLinkSettings::PAGE_SIZE], true, true],
+            'ui.stats_default_days'      => [['ui' => ['stats_default_days' => '%env(int:SL_VALUE)%']], [ShortLinkSettings::STATS_DEFAULT_DAYS], true, true],
+            'ui.csv_max_days'            => [['ui' => ['csv_max_days' => '%env(int:SL_VALUE)%']], [], true, true],
+        ];
+        foreach ($keys as $key => [$config, $notShown, $retentionCanBeChecked, $commandsWork]) {
+            foreach (['undefined' => null, 'empty' => '', 'wrong' => self::WRONG] as $state => $value) {
+                yield $key . ' ' . $state => [$config, $value, $notShown, $retentionCanBeChecked, $commandsWork];
+            }
+        }
     }
 
     /**
@@ -138,12 +152,12 @@ final class InstanceSettingsHostTest extends KernelTestCase
      * section is read: a variable that exists only where it is used must not break the rest of the application.
      *
      * @param array<string, mixed> $config
-     * @param non-empty-string $retentionHelp
-     * @param non-empty-string $pageSizeHelp
+     * @param list<string> $notShown
      */
-    #[DataProvider('keysThatAcceptAnEnvironmentVariable')]
-    public function testAMissingVariableBreaksNothingThatDoesNotNeedIt(array $config, string $retentionHelp, string $pageSizeHelp): void
+    #[DataProvider('unusableVariables')]
+    public function testAnUnusableVariableBreaksOnlyWhatNeedsIt(array $config, ?string $value, array $notShown, bool $retentionCanBeChecked, bool $commandsWork): void
     {
+        $this->variable = $value;
         // Its own kernel: Doctrine refuses to warm up its metadata cache when something has already loaded the metadata.
         $warmup = new CommandTester((new Application($this->newKernel(true, $config)))->find('cache:warmup'));
         self::assertSame(0, $warmup->execute([]));
@@ -159,9 +173,53 @@ final class InstanceSettingsHostTest extends KernelTestCase
 
         $crawler = $this->client->request('GET', self::SETTINGS);
         self::assertSame(200, $this->client->getResponse()->getStatusCode());
-        self::assertStringEndsWith($retentionHelp, $this->help($crawler, ShortLinkSettings::CLICK_LOG_RETENTION));
-        self::assertSame($pageSizeHelp, $this->help($crawler, ShortLinkSettings::PAGE_SIZE));
+        $this->assertNothingOfTheVariableIsShown();
+        foreach ([ShortLinkSettings::CLICK_LOG_RETENTION => 'P60D', ShortLinkSettings::PAGE_SIZE => '100', ShortLinkSettings::STATS_DEFAULT_DAYS => '30'] as $name => $configured) {
+            $help = in_array($name, $notShown, true) ? 'Empty = the configured value.' : 'Empty = ' . $configured . ', the configured value.';
+            self::assertStringEndsWith($help, $this->help($crawler, $name));
+        }
+
         $this->save([ShortLinkSettings::PAGE_SIZE => '10']);
+        $this->save([ShortLinkSettings::CLICK_LOG_RETENTION => 'P1Y'], $retentionCanBeChecked ? 302 : 422);
+        if (!$retentionCanBeChecked) {
+            $page = (string) $this->client->getResponse()->getContent();
+            self::assertStringContainsString('could not be checked, because the limits it must respect are not available here. Nothing was saved.', $page);
+            self::assertStringNotContainsString('Enter an ISO 8601 duration', $page, 'the typed value is not to blame');
+            $this->assertNothingOfTheVariableIsShown();
+        }
+        self::assertSame($retentionCanBeChecked ? 'P1Y' : null, $settings->getString('short_link.click_log_retention'));
+
+        if ($commandsWork) {
+            $this->command('nowo:short-link:rollup', 'Rolled');
+            $this->command('nowo:short-link:purge', 'Purged 0 click(s)');
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string, array<string, mixed>, string|null}>
+     */
+    public static function variablesOfTheOtherPages(): iterable
+    {
+        foreach (self::unusableVariables() as $case => [$config, $value, , , $commandsWork]) {
+            if ($commandsWork) {
+                yield 'purge, ' . $case => ['nowo:short-link:purge', 'Purged 0 click(s)', $config, $value];
+                yield 'rollup, ' . $case => ['nowo:short-link:rollup', 'Rolled', $config, $value];
+            }
+        }
+    }
+
+    /**
+     * The scheduler runs where the variables of the pages need not exist; here without the option.
+     *
+     * @param non-empty-string $output
+     * @param array<string, mixed> $config
+     */
+    #[DataProvider('variablesOfTheOtherPages')]
+    public function testACommandNeedsOnlyTheVariablesItUses(string $command, string $output, array $config, ?string $value): void
+    {
+        $this->variable = $value;
+        $this->boot(false, $config);
+        $this->command($command, $output);
     }
 
     /**
@@ -219,6 +277,20 @@ final class InstanceSettingsHostTest extends KernelTestCase
         }
     }
 
+    protected function tearDown(): void
+    {
+        // PHPUnit keeps every test object until the end of the run.
+        unset($this->client, $this->kernel);
+        parent::tearDown();
+    }
+
+    private function assertNothingOfTheVariableIsShown(): void
+    {
+        $page = (string) $this->client->getResponse()->getContent();
+        self::assertStringNotContainsString('SL_VALUE', $page);
+        self::assertStringNotContainsString(self::WRONG, $page);
+    }
+
     private function host(): Host
     {
         return Host::standard();
@@ -253,6 +325,7 @@ final class InstanceSettingsHostTest extends KernelTestCase
     private function newKernel(bool $instanceSettings, array $config): TestKernel
     {
         $configure = $this->host()->configure();
+        $variables = $this->variable === null ? [] : ['SL_VALUE' => $this->variable];
         /** @var array<string, mixed> $config */
         $config = array_replace_recursive([
             'click_log'        => ['retention' => 'P60D'],
@@ -264,8 +337,9 @@ final class InstanceSettingsHostTest extends KernelTestCase
         return $this->bootKernel(
             $this->host()->bundleConfig($config),
             TestKernel::defaultDatabaseUrl(),
-            static function (ContainerConfigurator $container, string $url) use ($configure): void {
+            static function (ContainerConfigurator $container, string $url) use ($configure, $variables): void {
                 $configure($container, $url);
+                $container->services()->set(HostEnvVars::class)->args([$variables])->tag('container.env_var_loader');
                 $container->services()->set(QueryCount::class)->public()->set(QueryCounter::class)->args([service(QueryCount::class)])->tag('doctrine.middleware');
                 $container->services()->set(HostSettingsSection::class)->tag(NowoInstanceSettingsBundle::SECTION_TAG);
             },

@@ -144,6 +144,7 @@ settings:
         click_log_retention_help_keep: "ISO 8601-duur, bijvoorbeeld P90D (90 dagen) of P1Y. De opschoning verwijdert oudere ruwe klikken; de dagstatistieken blijven bewaard. Leeg = bewaren, zoals geconfigureerd."
         click_log_retention_help_unknown: "ISO 8601-duur, bijvoorbeeld P90D (90 dagen) of P1Y. De opschoning verwijdert oudere ruwe klikken; de dagstatistieken blijven bewaard. Leeg = de geconfigureerde waarde."
         click_log_retention_invalid: "Voer een ISO 8601-duur in, bijvoorbeeld P90D, van minstens %days% dagen en niet langer dan de dagstatistieken worden bewaard."
+        click_log_retention_unchecked: "De duur kon niet worden gecontroleerd, omdat de grenzen waaraan die moet voldoen hier niet beschikbaar zijn. Er is niets opgeslagen. Vraag de beheerder van de server om de configuratie van de dagstatistieken te controleren."
         configured_help: "Leeg = %configured%, de geconfigureerde waarde."
         configured_help_unknown: "Leeg = de geconfigureerde waarde."
         page_size: "Links per pagina"

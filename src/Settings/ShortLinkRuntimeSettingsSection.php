@@ -11,6 +11,8 @@ use Nowo\ShortLinkBundle\Domain\TranslationDomain;
 use Symfony\Component\Validator\Constraints\Callback;
 use Symfony\Component\Validator\Constraints\Range;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
+use Throwable;
+use UnexpectedValueException;
 
 use function is_string;
 
@@ -82,7 +84,7 @@ final class ShortLinkRuntimeSettingsSection extends AbstractSettingsSection
     public function getFields(): iterable
     {
         yield SettingField::string(ShortLinkSettings::CLICK_LOG_RETENTION, null, 'settings.short_link.click_log_retention', constraints: [new Callback($this->checkRetention(...))])
-            ->withFormOptions(['help' => new ConfiguredValueHelp('settings.short_link.click_log_retention_help', fn (): ?string => $this->configured()->clickRetention()->duration)]);
+            ->withFormOptions(['help' => new ConfiguredValueHelp('settings.short_link.click_log_retention_help', $this->configuredRetention(...))]);
         yield SettingField::int(ShortLinkSettings::PAGE_SIZE, null, 'settings.short_link.page_size', constraints: [new Range(min: ShortLinkConfig::MIN_PAGE_SIZE, max: ShortLinkConfig::MAX_PAGE_SIZE)])
             ->withFormOptions(['help' => new ConfiguredValueHelp('settings.short_link.configured_help', fn (): int => $this->configured()->pageSize())]);
         yield SettingField::int(ShortLinkSettings::STATS_DEFAULT_DAYS, null, 'settings.short_link.stats_default_days', constraints: [new Range(min: 1, max: ShortLinkConfig::MAX_DAYS)])
@@ -94,12 +96,48 @@ final class ShortLinkRuntimeSettingsSection extends AbstractSettingsSection
         return ($this->configured)()->current();
     }
 
+    /**
+     * The configured retention as the purge would apply it. Bounds that are not known here do not hide it.
+     */
+    private function configuredRetention(): ?string
+    {
+        $retention = $this->configured()->clickRetention();
+        $bounds    = $this->bounds();
+        if ($retention->problem($bounds->lagDays ?? 0, $bounds?->rollupRetention) !== null) {
+            throw new UnexpectedValueException('The purge would refuse the configured retention.');
+        }
+
+        return $retention->duration;
+    }
+
+    /**
+     * Null when a retention cannot be compared with them here: a variable that does not exist or is wrong. The reason is
+     * dropped, because it can hold the name of the variable and its value.
+     */
+    private function bounds(): ?ClickRetentionBounds
+    {
+        try {
+            $bounds = ($this->bounds)();
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $bounds->areUsable() ? $bounds : null;
+    }
+
     private function checkRetention(mixed $value, ExecutionContextInterface $context): void
     {
         if (!is_string($value) || $value === '') {
             return;
         }
-        $bounds = ($this->bounds)();
+        $bounds = $this->bounds();
+        if (!$bounds instanceof ClickRetentionBounds) {
+            $context->buildViolation('settings.short_link.click_log_retention_unchecked')
+                ->setTranslationDomain(TranslationDomain::NAME)
+                ->addViolation();
+
+            return;
+        }
         if ((new ClickRetention($value))->problem($bounds->lagDays, $bounds->rollupRetention) === null) {
             return;
         }

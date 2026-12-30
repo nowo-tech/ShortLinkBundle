@@ -144,6 +144,7 @@ settings:
         click_log_retention_help_keep: "Duração ISO 8601, por exemplo P90D (90 dias) ou P1Y. A limpeza elimina os cliques em bruto mais antigos; as estatísticas diárias mantêm-se. Vazio = conservá-los, como configurado."
         click_log_retention_help_unknown: "Duração ISO 8601, por exemplo P90D (90 dias) ou P1Y. A limpeza elimina os cliques em bruto mais antigos; as estatísticas diárias mantêm-se. Vazio = o valor configurado."
         click_log_retention_invalid: "Indique uma duração ISO 8601, por exemplo P90D, de pelo menos %days% dias e não superior ao tempo de conservação das estatísticas diárias."
+        click_log_retention_unchecked: "Não foi possível verificar a duração, porque os limites a respeitar não estão disponíveis aqui. Nada foi guardado. Peça a quem gere o servidor que verifique a configuração das estatísticas diárias."
         configured_help: "Vazio = %configured%, o valor configurado."
         configured_help_unknown: "Vazio = o valor configurado."
         page_size: "Links por página"

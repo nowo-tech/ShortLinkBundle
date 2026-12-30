@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Nowo\ShortLinkBundle\Settings;
 
 /**
- * Default {@see ShortLinkConfigProviderInterface}: the bundle configuration and the `%env()%` values in it, resolved at
- * runtime by the container. Immutable (worker safe).
+ * Default {@see ShortLinkConfigProviderInterface}: the bundle configuration and the `%env()%` values in it, each
+ * resolved when it is asked for. Immutable (worker safe).
  */
 final readonly class ConfiguredShortLinkConfigProvider implements ShortLinkConfigProviderInterface
 {
