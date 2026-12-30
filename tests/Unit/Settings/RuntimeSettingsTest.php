@@ -84,7 +84,7 @@ final class RuntimeSettingsTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{ClickRetention, string|null, string|null}>
+     * @return iterable<string, array{ClickRetention, string|null, non-empty-string|null}>
      */
     public static function retentions(): iterable
     {
@@ -103,6 +103,9 @@ final class RuntimeSettingsTest extends TestCase
         yield 'rollups end, raw clicks do not' => [new ClickRetention(null), 'P5Y', 'click_log.rollup.retention must be at least click_log.retention'];
     }
 
+    /**
+     * @param non-empty-string|null $problem
+     */
     #[DataProvider('retentions')]
     public function testARetentionThatCannotBeAppliedSaysWhy(ClickRetention $retention, ?string $rollupRetention, ?string $problem): void
     {
@@ -250,7 +253,7 @@ final class RuntimeSettingsTest extends TestCase
         self::assertNotSame([], $constraints);
         $violations = Validation::createValidator()->validate($value, $constraints);
 
-        self::assertSame($valid ? 0 : 1, count($violations));
+        self::assertCount($valid ? 0 : 1, $violations);
         if (!$valid && $field === ShortLinkSettings::CLICK_LOG_RETENTION) {
             self::assertSame('settings.short_link.click_log_retention_invalid', $violations->get(0)->getMessageTemplate());
             self::assertSame(['%days%' => '3'], $violations->get(0)->getParameters());
