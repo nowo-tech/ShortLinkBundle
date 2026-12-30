@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ShortLinkBundle\Settings;
 
+use Closure;
 use Nowo\InstanceSettingsBundle\Section\AbstractSettingsSection;
 use Nowo\InstanceSettingsBundle\Section\SettingField;
 use Nowo\ShortLinkBundle\Domain\TranslationDomain;
@@ -19,19 +20,18 @@ use function is_string;
  * help text shows: emptying the retention can shorten it and delete clicks. The
  * constraints refuse in the form what {@see ShortLinkConfig} would clamp and what {@see ClickRetention} would not apply;
  * both check again when the value is used, because a value can reach the store without this form.
+ *
+ * Neither the constructor nor {@see self::getFields()} asks for a configured value: Instance Settings calls them for
+ * every section of the application, also while the cache is warmed up. That is why both arguments are closures.
  */
 final class ShortLinkRuntimeSettingsSection extends AbstractSettingsSection
 {
     /**
-     * @param ShortLinkConfigProviderInterface $configured the values of the fields left empty
-     * @param int $lagDays `click_log.rollup.lag_days`
-     * @param string|null $rollupRetention `click_log.rollup.retention`
+     * @param Closure(): ShortLinkConfigProviderInterface $configured the values of the fields left empty, asked for when a help text is printed
+     * @param Closure(): ClickRetentionBounds $bounds asked for when a retention is submitted
      */
-    public function __construct(
-        private readonly ShortLinkConfigProviderInterface $configured,
-        private readonly int $lagDays = 2,
-        private readonly ?string $rollupRetention = null,
-    ) {
+    public function __construct(private readonly Closure $configured, private readonly Closure $bounds)
+    {
     }
 
     /**
@@ -81,23 +81,29 @@ final class ShortLinkRuntimeSettingsSection extends AbstractSettingsSection
      */
     public function getFields(): iterable
     {
-        $configured = $this->configured->current();
-        $retention  = $configured->clickRetention()->duration;
+        yield SettingField::string(ShortLinkSettings::CLICK_LOG_RETENTION, null, 'settings.short_link.click_log_retention', constraints: [new Callback($this->checkRetention(...))])
+            ->withFormOptions(['help' => new ConfiguredValueHelp('settings.short_link.click_log_retention_help', fn (): ?string => $this->configured()->clickRetention()->duration)]);
+        yield SettingField::int(ShortLinkSettings::PAGE_SIZE, null, 'settings.short_link.page_size', constraints: [new Range(min: ShortLinkConfig::MIN_PAGE_SIZE, max: ShortLinkConfig::MAX_PAGE_SIZE)])
+            ->withFormOptions(['help' => new ConfiguredValueHelp('settings.short_link.configured_help', fn (): int => $this->configured()->pageSize())]);
+        yield SettingField::int(ShortLinkSettings::STATS_DEFAULT_DAYS, null, 'settings.short_link.stats_default_days', constraints: [new Range(min: 1, max: ShortLinkConfig::MAX_DAYS)])
+            ->withFormOptions(['help' => new ConfiguredValueHelp('settings.short_link.configured_help', fn (): int => $this->configured()->statsDefaultDays())]);
+    }
 
-        yield SettingField::string(ShortLinkSettings::CLICK_LOG_RETENTION, null, 'settings.short_link.click_log_retention', $retention === null ? 'settings.short_link.click_log_retention_help_keep' : 'settings.short_link.click_log_retention_help', constraints: [new Callback($this->checkRetention(...))])
-            ->withFormOptions(['help_translation_parameters' => ['%configured%' => (string) $retention]]);
-        yield SettingField::int(ShortLinkSettings::PAGE_SIZE, null, 'settings.short_link.page_size', 'settings.short_link.configured_help', constraints: [new Range(min: ShortLinkConfig::MIN_PAGE_SIZE, max: ShortLinkConfig::MAX_PAGE_SIZE)])
-            ->withFormOptions(['help_translation_parameters' => ['%configured%' => (string) $configured->pageSize]]);
-        yield SettingField::int(ShortLinkSettings::STATS_DEFAULT_DAYS, null, 'settings.short_link.stats_default_days', 'settings.short_link.configured_help', constraints: [new Range(min: 1, max: ShortLinkConfig::MAX_DAYS)])
-            ->withFormOptions(['help_translation_parameters' => ['%configured%' => (string) $configured->statsDefaultDays]]);
+    private function configured(): ShortLinkConfig
+    {
+        return ($this->configured)()->current();
     }
 
     private function checkRetention(mixed $value, ExecutionContextInterface $context): void
     {
-        if (!is_string($value) || $value === '' || (new ClickRetention($value))->problem($this->lagDays, $this->rollupRetention) === null) {
+        if (!is_string($value) || $value === '') {
             return;
         }
-        $context->buildViolation('settings.short_link.click_log_retention_invalid', ['%days%' => (string) ($this->lagDays + 1)])
+        $bounds = ($this->bounds)();
+        if ((new ClickRetention($value))->problem($bounds->lagDays, $bounds->rollupRetention) === null) {
+            return;
+        }
+        $context->buildViolation('settings.short_link.click_log_retention_invalid', ['%days%' => (string) ($bounds->lagDays + 1)])
             ->setTranslationDomain(TranslationDomain::NAME)
             ->addViolation();
     }

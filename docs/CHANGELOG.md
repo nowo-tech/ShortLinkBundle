@@ -28,7 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Runtime settings from the database** (opt-in, REQ-RUNTIME-004): `runtime_settings.source: instance_settings` serves
   the click retention, the page size and the default statistics range from a `short_link` section of
-  InstanceSettingsBundle (^1.13.1). An empty field keeps the configured value, which the form shows; a stored retention that
+  InstanceSettingsBundle (^1.13.1). An empty field keeps the configured value, which the form shows when it can be resolved there; a stored retention that
   cannot be used deletes nothing. Limits (`quota.default_limit`, `ui.csv_max_days`) stay in the configuration.
 - The port `Settings\ShortLinkConfigProviderInterface` serves these settings and the two limits. The bundle reads it on
   every use, so a change applies to the next request without a rebuild, also in FrankenPHP worker mode, and a host

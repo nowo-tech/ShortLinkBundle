@@ -6,6 +6,7 @@ namespace Nowo\ShortLinkBundle\Tests\Integration\Database;
 
 use DateTimeImmutable;
 use Nowo\InstanceSettingsBundle\Entity\SettingValue;
+use Nowo\InstanceSettingsBundle\NowoInstanceSettingsBundle;
 use Nowo\InstanceSettingsBundle\Settings\InstanceSettingsInterface;
 use Nowo\ShortLinkBundle\Domain\Model\CreateShortLink;
 use Nowo\ShortLinkBundle\Domain\Model\ShortLinkView;
@@ -13,6 +14,8 @@ use Nowo\ShortLinkBundle\Domain\Model\TenantKey;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkManagerInterface;
 use Nowo\ShortLinkBundle\Settings\InstanceSettingsShortLinkConfigProvider;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
+use Nowo\ShortLinkBundle\Settings\ShortLinkSettings;
+use Nowo\ShortLinkBundle\Tests\Fixtures\HostSettingsSection;
 use Nowo\ShortLinkBundle\Tests\Fixtures\QueryCount;
 use Nowo\ShortLinkBundle\Tests\Fixtures\QueryCounter;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\Host;
@@ -32,6 +35,7 @@ use Symfony\Component\Security\Core\User\InMemoryUser;
 use Symfony\Component\Security\Core\User\UserProviderInterface;
 use Throwable;
 
+use function array_replace_recursive;
 use function str_starts_with;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 use function trim;
@@ -64,7 +68,7 @@ final class InstanceSettingsHostTest extends KernelTestCase
             $input = $this->field($crawler, $name);
             self::assertSame('', (string) $input->attr('value'), $name . ' is empty');
             self::assertSame($label, trim($crawler->filter('label[for="' . $input->attr('id') . '"]')->text()));
-            self::assertStringEndsWith($help, trim($crawler->filter('#' . $input->attr('id') . '_help')->text()));
+            self::assertStringEndsWith($help, $this->help($crawler, $name));
         }
         self::assertCount(0, $crawler->filter('[name$="[quota_default_limit]"], [name$="[csv_max_days]"]'), 'limits are configuration only');
     }
@@ -101,11 +105,62 @@ final class InstanceSettingsHostTest extends KernelTestCase
         self::assertStringContainsString('of at least 3 days', (string) $this->client->getResponse()->getContent());
     }
 
-    public function testTheDatabaseCostsOneQueryPerRequest(): void
+    /**
+     * The list asks for a value the database may hold; creating a link asks for the plan limit only, which it never holds.
+     */
+    public function testTheDatabaseCostsOneQueryPerListAndNoneToCreate(): void
     {
-        $configured = $this->queriesOfTheList(false);
-        self::assertGreaterThan(0, $configured);
-        self::assertSame($configured + 1, $this->queriesOfTheList(true));
+        [$configuredList, $configuredCreate] = $this->queriesOfTheListAndOfACreate(false);
+        self::assertGreaterThan(0, $configuredList);
+        self::assertGreaterThan(0, $configuredCreate);
+        self::assertSame([$configuredList + 1, $configuredCreate], $this->queriesOfTheListAndOfACreate(true));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string, string}>
+     */
+    public static function keysThatAcceptAnEnvironmentVariable(): iterable
+    {
+        $retention = 'Empty = P60D, the configured value.';
+        $pageSize  = 'Empty = 100, the configured value.';
+        yield 'click_log.retention' => [['click_log' => ['retention' => '%env(SL_MISSING)%']], 'Empty = the configured value.', $pageSize];
+        yield 'click_log.rollup.lag_days' => [['click_log' => ['rollup' => ['lag_days' => '%env(int:SL_MISSING)%']]], $retention, $pageSize];
+        yield 'click_log.rollup.retention' => [['click_log' => ['rollup' => ['retention' => '%env(SL_MISSING)%']]], $retention, $pageSize];
+        // These four are resolved together.
+        yield 'quota.default_limit' => [['quota' => ['default_limit' => '%env(int:SL_MISSING)%']], 'Empty = the configured value.', 'Empty = the configured value.'];
+        yield 'ui.page_size' => [['ui' => ['page_size' => '%env(int:SL_MISSING)%']], 'Empty = the configured value.', 'Empty = the configured value.'];
+        yield 'ui.stats_default_days' => [['ui' => ['stats_default_days' => '%env(int:SL_MISSING)%']], 'Empty = the configured value.', 'Empty = the configured value.'];
+        yield 'ui.csv_max_days' => [['ui' => ['csv_max_days' => '%env(int:SL_MISSING)%']], 'Empty = the configured value.', 'Empty = the configured value.'];
+    }
+
+    /**
+     * Instance Settings asks every section for its fields, also while the cache is warmed up and when a value of another
+     * section is read: a variable that exists only where it is used must not break the rest of the application.
+     *
+     * @param array<string, mixed> $config
+     * @param non-empty-string $retentionHelp
+     * @param non-empty-string $pageSizeHelp
+     */
+    #[DataProvider('keysThatAcceptAnEnvironmentVariable')]
+    public function testAMissingVariableBreaksNothingThatDoesNotNeedIt(array $config, string $retentionHelp, string $pageSizeHelp): void
+    {
+        $this->boot(config: $config);
+        $warmup = new CommandTester((new Application($this->kernel))->find('cache:warmup'));
+        self::assertSame(0, $warmup->execute([]));
+
+        $this->client->request('GET', '/echo', server: ['HTTP_X_TEST_TENANT' => 'acme']);
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+
+        $settings = $this->service(InstanceSettingsInterface::class);
+        self::assertInstanceOf(InstanceSettingsInterface::class, $settings);
+        $settings->save(HostSettingsSection::NAME, [HostSettingsSection::MOTTO => 'Hello']);
+        self::assertSame('Hello', $settings->getString(HostSettingsSection::NAME . '.' . HostSettingsSection::MOTTO));
+
+        $crawler = $this->client->request('GET', self::SETTINGS);
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+        self::assertStringEndsWith($retentionHelp, $this->help($crawler, ShortLinkSettings::CLICK_LOG_RETENTION));
+        self::assertSame($pageSizeHelp, $this->help($crawler, ShortLinkSettings::PAGE_SIZE));
+        $this->save([ShortLinkSettings::PAGE_SIZE => '10']);
     }
 
     /**
@@ -147,12 +202,14 @@ final class InstanceSettingsHostTest extends KernelTestCase
         self::assertSame(1, $this->listedLinks());
         $this->command('nowo:short-link:purge', 'Nothing purged: click_log.retention could not be read', 1);
         $this->assertClicks(1);
+        $this->create('https://example.com/without-the-store');
+        self::assertSame(2, $this->listedLinks(), 'creating a link does not ask the store');
 
         $settings = $this->service(ShortLinkConfigProviderInterface::class);
         self::assertInstanceOf(ShortLinkConfigProviderInterface::class, $settings);
         $connection->beginTransaction();
         try {
-            $settings->current();
+            $settings->current()->pageSize();
             self::fail('The failed query may have ended the transaction (PostgreSQL): the caller must know.');
         } catch (Throwable $exception) {
             self::assertStringContainsString(SettingValue::TABLE, $exception->getMessage());
@@ -166,20 +223,26 @@ final class InstanceSettingsHostTest extends KernelTestCase
         return Host::standard();
     }
 
-    private function boot(bool $instanceSettings = true): void
+    /**
+     * @param array<string, mixed> $config over the configuration of these tests
+     */
+    private function boot(bool $instanceSettings = true, array $config = []): void
     {
-        $configure    = $this->host()->configure();
+        $configure = $this->host()->configure();
+        /** @var array<string, mixed> $config */
+        $config = array_replace_recursive([
+            'click_log'        => ['retention' => 'P60D'],
+            'ui'               => ['enabled' => true, 'tenant_route_parameter' => 'workspace', 'page_size' => 100],
+            'quota'            => ['default_limit' => null],
+            'runtime_settings' => ['source' => $instanceSettings ? 'instance_settings' : 'config'],
+        ], $config);
         $this->kernel = $this->bootKernel(
-            $this->host()->bundleConfig([
-                'click_log'        => ['retention' => 'P60D'],
-                'ui'               => ['enabled' => true, 'tenant_route_parameter' => 'workspace', 'page_size' => 100],
-                'quota'            => ['default_limit' => null],
-                'runtime_settings' => ['source' => $instanceSettings ? 'instance_settings' : 'config'],
-            ]),
+            $this->host()->bundleConfig($config),
             TestKernel::defaultDatabaseUrl(),
             static function (ContainerConfigurator $container, string $url) use ($configure): void {
                 $configure($container, $url);
                 $container->services()->set(QueryCount::class)->public()->set(QueryCounter::class)->args([service(QueryCount::class)])->tag('doctrine.middleware');
+                $container->services()->set(HostSettingsSection::class)->tag(NowoInstanceSettingsBundle::SECTION_TAG);
             },
             security: true,
             ui: true,
@@ -221,6 +284,11 @@ final class InstanceSettingsHostTest extends KernelTestCase
         return $field;
     }
 
+    private function help(Crawler $crawler, string $name): string
+    {
+        return trim($crawler->filter('#' . $this->field($crawler, $name)->attr('id') . '_help')->text());
+    }
+
     /**
      * Submits the settings form as an administrator does.
      *
@@ -239,7 +307,10 @@ final class InstanceSettingsHostTest extends KernelTestCase
         self::assertSame($status, $this->client->getResponse()->getStatusCode());
     }
 
-    private function queriesOfTheList(bool $instanceSettings): int
+    /**
+     * @return array{int, int}
+     */
+    private function queriesOfTheListAndOfACreate(bool $instanceSettings): array
     {
         $this->boot($instanceSettings);
         $this->create('https://example.com');
@@ -248,8 +319,11 @@ final class InstanceSettingsHostTest extends KernelTestCase
         self::assertInstanceOf(QueryCount::class, $queries);
         $queries->statements = 0;
         $this->listedLinks();
+        $list                = $queries->statements;
+        $queries->statements = 0;
+        $this->create('https://example.com/another');
 
-        return $queries->statements;
+        return [$list, $queries->statements];
     }
 
     private function listedLinks(): int

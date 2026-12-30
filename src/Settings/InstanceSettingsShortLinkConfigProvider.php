@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ShortLinkBundle\Settings;
 
+use Closure;
 use Nowo\InstanceSettingsBundle\Settings\InstanceSettingsInterface;
 use Nowo\ShortLinkBundle\Domain\Port\TransientFailureDetectorInterface;
 use Nowo\ShortLinkBundle\Infrastructure\Persistence\ClickTables;
@@ -15,9 +16,10 @@ use Throwable;
  * ({@see ShortLinkRuntimeSettingsSection}), selected with `runtime_settings.source: instance_settings`. An empty field
  * keeps the configured value. Only the keys of {@see ShortLinkSettings::runtimeKeys()} are read.
  *
- * Reads the store on every call and keeps nothing: Instance Settings memoizes per request and forgets when a section is
- * saved. When the store fails, the first failure ends the reading: the configured values apply, except the retention,
- * which becomes unusable, because the configured one could delete clicks an administrator chose to keep.
+ * Each value is read when it is asked for, so whoever asks only for a limit does not touch the store. Nothing is kept:
+ * Instance Settings memoizes per request and forgets when a section is saved. When the store fails, the configured value
+ * applies, except the retention, which becomes unusable: the configured one could delete clicks an administrator chose to
+ * keep.
  */
 final readonly class InstanceSettingsShortLinkConfigProvider implements ShortLinkConfigProviderInterface
 {
@@ -42,12 +44,27 @@ final readonly class InstanceSettingsShortLinkConfigProvider implements ShortLin
     {
         $configured = $this->configured->current();
 
+        return $configured->with(
+            clickRetention: fn (): ClickRetention => $this->read($this->clickRetention(...), ClickRetention::unreadable()) ?? $configured->clickRetention(),
+            pageSize: fn (): int => $this->read(fn (): ?int => $this->settings->getInt(self::key(ShortLinkSettings::PAGE_SIZE))) ?? $configured->pageSize(),
+            statsDefaultDays: fn (): int => $this->read(fn (): ?int => $this->settings->getInt(self::key(ShortLinkSettings::STATS_DEFAULT_DAYS))) ?? $configured->statsDefaultDays(),
+        );
+    }
+
+    /**
+     * What is stored, or null for "nothing, use the configured value".
+     *
+     * @template T
+     *
+     * @param Closure(): (T|null) $stored
+     * @param T|null $onFailure the answer when the store cannot be read
+     *
+     * @return T|null
+     */
+    private function read(Closure $stored, mixed $onFailure = null): mixed
+    {
         try {
-            return $configured->with(
-                clickRetention: $this->clickRetention(),
-                pageSize: $this->settings->getInt(self::key(ShortLinkSettings::PAGE_SIZE)),
-                statsDefaultDays: $this->settings->getInt(self::key(ShortLinkSettings::STATS_DEFAULT_DAYS)),
-            );
+            return $stored();
         } catch (Throwable $exception) {
             // A lock conflict, or any failure inside an open transaction, may have lost that transaction: the caller must
             // not go on with it (REQ-RUNTIME-003 rule 8).
@@ -56,7 +73,7 @@ final readonly class InstanceSettingsShortLinkConfigProvider implements ShortLin
             }
             $this->logger?->warning('nowo_short_link: the instance settings could not be read ({exception_class}); the configured values apply and nothing is purged.', ['exception_class' => $exception::class]);
 
-            return $configured->with(clickRetention: ClickRetention::unreadable());
+            return $onFailure;
         }
     }
 

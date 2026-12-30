@@ -132,7 +132,7 @@ Keys read at runtime accept an env placeholder (`%env(…)%`, integers as `%env(
 `interval` and `limit` keys, `ui.tenant_route_parameter`, `ui.page_size` and the other integers, `code.reserved`,
 `target.self_paths`, `target.own_hosts` and `target.denylist.hosts`. Their value is checked when it is read; a
 retention that cannot be applied makes the purge fail without deleting anything. `click_log.retention` is resolved only
-when the purge, the rollup or the settings section asks for it. `redirect.path_prefix`, `ui.path_prefix`,
+when the purge or the rollup runs, or the settings page shows it. `redirect.path_prefix`, `ui.path_prefix`,
 `doctrine.table_prefix`, `target.allow_own_host` and `runtime_settings.source` are used while the container and the
 routes are compiled and refuse an env placeholder.
 
@@ -175,15 +175,17 @@ them too, so your own provider can decide them (below).
   without the form, or by a data migration): it is not an empty field. `nowo:short-link:purge` prints the reason,
   deletes nothing at all and exits with 1; `nowo:short-link:rollup` still rolls the days that were never rolled, and
   recomputes none.
-- **When the store cannot be read** the first failure ends the reading: one warning with the exception class, never the
-  message, and the configured values apply. The retention is then unusable (as above), because the configured one could be
-  shorter than the stored one.
-- **Two failures are rethrown** instead: a lock conflict, and any failure while a transaction of the bundle is open (the
-  plan limit is asked for inside the transaction that creates the link). The transaction may already be lost, and going
-  on would hide the cause behind the next statement ([CONCURRENCY.md](CONCURRENCY.md)).
-- The section shows the configured values, so with this option an environment variable in `click_log.retention` must also
-  exist in web requests; without it the settings page fails, and the other pages use the configured values and log the
-  warning.
+- **Each value is read when it is asked for.** The limits come from the configuration, so asking for one never reads the
+  store: creating a link makes no settings query.
+- **When the store cannot be read** the configured value applies, with one warning: the exception class, never the
+  message. The retention is then unusable (as above), because the configured one could be shorter than the stored one.
+- **Two failures are rethrown** instead: a lock conflict, and any failure while a transaction is open on the connection of
+  the bundle. The transaction may already be lost, and going on would hide the cause behind the next statement
+  ([CONCURRENCY.md](CONCURRENCY.md)).
+- **Environment variables.** The section resolves none when it is registered or asked for its fields, so the cache warm-up
+  and the settings of other sections never need one. When the settings page cannot resolve a configured value, for example
+  because its variable exists only where the purge runs, the help text appears without the value. Saving a retention needs
+  the variables of `click_log.rollup.lag_days` and `click_log.rollup.retention`, because it is checked against them.
 
 To serve the values from somewhere else, alias the port to your own service; `runtime_settings.source` stays `config`:
 
@@ -202,7 +204,8 @@ final readonly class AppShortLinkConfigProvider implements ShortLinkConfigProvid
 }
 ```
 
-`with()` keeps what you leave out. Two values have their own way to say "no limit": `withoutQuotaLimit()`, and
+`with()` keeps what you leave out. For the retention, the page size and the statistics range it also takes a closure,
+called when the value is asked for: use it when reading your store costs a query. Two values have their own way to say "no limit": `withoutQuotaLimit()`, and
 `with(clickRetention: new ClickRetention(null))` to keep raw clicks. If you build a `ShortLinkConfig` yourself, the
 retention is a required argument: it is the value that deletes data. When your store holds a retention you cannot use,
 return `ClickRetention::unreadable()`; do not fall back to another one.

@@ -86,6 +86,7 @@ use Nowo\ShortLinkBundle\Presentation\Form\ShortLinkType;
 use Nowo\ShortLinkBundle\Presentation\Form\StatsRangeType;
 use Nowo\ShortLinkBundle\Presentation\Routing\UiRouteLoader;
 use Nowo\ShortLinkBundle\Settings\ClickRetention;
+use Nowo\ShortLinkBundle\Settings\ClickRetentionBounds;
 use Nowo\ShortLinkBundle\Settings\ConfiguredShortLinkConfigProvider;
 use Nowo\ShortLinkBundle\Settings\InstanceSettingsShortLinkConfigProvider;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
@@ -426,8 +427,10 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
                 new Reference(ClickTables::class),
                 new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
             ]);
+            // Closures only: Instance Settings creates every section and asks for its fields also while the cache is warmed up.
+            $container->register(ClickRetentionBounds::class, ClickRetentionBounds::class)->setArguments([$config['click_log']['rollup']['lag_days'], $config['click_log']['rollup']['retention']]);
             $container->register(ShortLinkRuntimeSettingsSection::class, ShortLinkRuntimeSettingsSection::class)
-                ->setArguments([new Reference(ConfiguredShortLinkConfigProvider::class), $config['click_log']['rollup']['lag_days'], $config['click_log']['rollup']['retention']])
+                ->setArguments([new ServiceClosureArgument(new Reference(ConfiguredShortLinkConfigProvider::class)), new ServiceClosureArgument(new Reference(ClickRetentionBounds::class))])
                 ->addTag(NowoInstanceSettingsBundle::SECTION_TAG);
             $provider = InstanceSettingsShortLinkConfigProvider::class;
         }

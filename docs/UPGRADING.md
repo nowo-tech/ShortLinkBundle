@@ -39,8 +39,8 @@ No migration. The configuration of 1.2.0 stays valid, and every setting keeps co
   such literal values; a value from an environment variable used to be applied.
 - **Environment variables.** An `%env()%` in `quota.default_limit`, `ui.page_size`, `ui.stats_default_days` or
   `ui.csv_max_days` is resolved together with the others when one of them is needed: with a counted create, also on the
-  command line. The one in `click_log.retention` is still resolved only by the purge and the rollup; with the option,
-  the settings page needs it too.
+  command line. The one in `click_log.retention` is still resolved only by the purge and the rollup. With the option, the
+  settings page shows the configured values, and leaves out one whose variable does not exist there.
 - **Template overrides.**
   - A full copy of `ui/list.html.twig` or `ui/stats.html.twig` keeps working: the links open the pages. Add the block
     `nowo_short_link_form_dialog` to get the dialog.

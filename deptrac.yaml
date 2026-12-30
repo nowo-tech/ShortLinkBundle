@@ -19,7 +19,7 @@ deptrac:
     - name: Application
       collectors:
         - type: classLike
-          value: '^Nowo\\ShortLinkBundle\\(Application\\|Infrastructure\\Messenger\\RecordShortLinkClick$|Settings\\(ClickRetention|ConfiguredShortLinkConfigProvider|ShortLinkConfig|ShortLinkConfigProviderInterface|ShortLinkSettings)$)'
+          value: '^Nowo\\ShortLinkBundle\\(Application\\|Infrastructure\\Messenger\\RecordShortLinkClick$|Settings\\(ClickRetention|ClickRetentionBounds|ConfiguredShortLinkConfigProvider|ShortLinkConfig|ShortLinkConfigProviderInterface|ShortLinkSettings)$)'
     # Infrastructure: DBAL stores, locks, Messenger, rate limiter, id generator, outbound URL guard adapter, console
     # commands, the short-URL builder and the Instance Settings adapters of the settings port.
     - name: Infrastructure
@@ -27,7 +27,7 @@ deptrac:
         - type: bool
           must:
             - type: classLike
-              value: '^Nowo\\ShortLinkBundle\\(Infrastructure\\|Settings\\(InstanceSettingsShortLinkConfigProvider|ShortLinkRuntimeSettingsSection)$)'
+              value: '^Nowo\\ShortLinkBundle\\(Infrastructure\\|Settings\\(ConfiguredValueHelp|InstanceSettingsShortLinkConfigProvider|ShortLinkRuntimeSettingsSection)$)'
           must_not:
             - type: classLike
               value: '^Nowo\\ShortLinkBundle\\Infrastructure\\(Http\\|Security\\|Routing\\(ControllerAttributeRouteLoader|RedirectRouteLoader)$|Messenger\\RecordShortLinkClick$)'

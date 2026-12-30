@@ -167,8 +167,8 @@ connection.
   handle their own retries.
 - **Quota port under the lock.** `ShortLinkQuotaInterface::limitFor()` runs while the tenant's database lock is held.
   A host implementation must answer fast (memory, cache, one local query), never with HTTP or other slow I/O: every
-  counted create of the tenant waits for it and gives up after `quota.lock_timeout`. The built-in quota asks the settings
-  port there: with `runtime_settings.source: instance_settings` that is one local query, at most once per request. Any
-  failure of that query is rethrown (the transaction may already be lost), so the create fails with its real cause.
+  counted create of the tenant waits for it and gives up after `quota.lock_timeout`. The built-in quota
+  answers from the configuration and makes no query, also with `runtime_settings.source: instance_settings`. If you serve
+  the limit with your own `ShortLinkConfigProviderInterface`, the same rule applies to it.
 - **`symfony/lock` store.** The default `flock` store serialises one host only; the database lock is what makes the plan
   limit exact across servers.

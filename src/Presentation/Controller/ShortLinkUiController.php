@@ -137,7 +137,7 @@ final readonly class ShortLinkUiController
         }
         $after = $this->id($this->text($request->query->get('after')) ?? '', false);
         try {
-            $query = new ShortLinkListQuery(state: $state, search: $search === null ? null : mb_substr($search, 0, 100), limit: $this->settings->current()->pageSize, after: $after, system: false);
+            $query = new ShortLinkListQuery(state: $state, search: $search === null ? null : mb_substr($search, 0, 100), limit: $this->settings->current()->pageSize(), after: $after, system: false);
             $page  = $this->manager->list($tenant, $query);
         } catch (DomainAccessDenied $exception) {
             throw $this->denied($exception);
@@ -450,7 +450,7 @@ final readonly class ShortLinkUiController
         $from = $form->isSubmitted() && $form->isValid() ? $form->get('from')->getData() : null;
         $to   = $form->isSubmitted() && $form->isValid() ? $form->get('to')->getData() : null;
         if (!$from instanceof DateTimeInterface || !$to instanceof DateTimeInterface || $to < $from) {
-            return DateRange::lastDays($this->settings->current()->statsDefaultDays, $this->now());
+            return DateRange::lastDays($this->settings->current()->statsDefaultDays(), $this->now());
         }
         $days = (int) $from->diff($to)->days + 1;
 

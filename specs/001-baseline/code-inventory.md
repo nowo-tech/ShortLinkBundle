@@ -4,7 +4,7 @@
 **Package**: `nowo-tech/short-link-bundle`  
 **Last audited**: 2026-12-30 (Unreleased; settings port and form dialog mapped)
 
-Scope: every file under `src/`. Audit command: `find src -type f | wc -l` → **176**.
+Scope: every file under `src/`. Audit command: `find src -type f | wc -l` → **178**.
 
 | Source file | Spec section | Requirement IDs |
 | --- | --- | --- |
@@ -178,12 +178,14 @@ Scope: every file under `src/`. Audit command: `find src -type f | wc -l` → **
 | `src/Resources/views/ui/list.html.twig` | Management UI | FR-UI-001 |
 | `src/Resources/views/ui/stats.html.twig` | Management UI | FR-UI-001 |
 | `src/Settings/ClickRetention.php` | Runtime settings | FR-SETTINGS-001 |
+| `src/Settings/ClickRetentionBounds.php` | Runtime settings | FR-SETTINGS-001 |
 | `src/Settings/ConfiguredShortLinkConfigProvider.php` | Runtime settings | FR-SETTINGS-001 |
+| `src/Settings/ConfiguredValueHelp.php` | Runtime settings | FR-SETTINGS-001 |
 | `src/Settings/InstanceSettingsShortLinkConfigProvider.php` | Runtime settings | FR-SETTINGS-001 |
 | `src/Settings/ShortLinkConfig.php` | Runtime settings | FR-SETTINGS-001 |
 | `src/Settings/ShortLinkConfigProviderInterface.php` | Runtime settings | FR-SETTINGS-001 |
 | `src/Settings/ShortLinkRuntimeSettingsSection.php` | Runtime settings | FR-SETTINGS-001 |
 | `src/Settings/ShortLinkSettings.php` | Runtime settings | FR-SETTINGS-001 |
 
-| Total production sources | 176 |
+| Total production sources | 178 |
 | --- | --- |
