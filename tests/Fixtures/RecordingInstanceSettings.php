@@ -10,23 +10,28 @@ use Nowo\InstanceSettingsBundle\File\StoredSettingFile;
 use Nowo\InstanceSettingsBundle\Settings\InstanceSettingsInterface;
 use Throwable;
 
+use function array_key_exists;
 use function is_float;
 use function is_int;
 use function is_string;
 
 /**
- * {@see InstanceSettingsInterface} that records every key read and can fail every read (REQ-RUNTIME-004 tests).
+ * {@see InstanceSettingsInterface} that records every key read and can fail every read (REQ-RUNTIME-004 tests). Like the
+ * real one, it answers null for a value of another type, and only {@see self::isOverridden()} tells that from "empty".
  */
 final class RecordingInstanceSettings implements InstanceSettingsInterface
 {
     /** @var list<string> */
     public array $keys = [];
 
+    /** Reads tried, also those that failed. */
+    public int $reads = 0;
+
     /** @var list<string> */
     public array $secretKeys = [];
 
     /**
-     * @param array<string, bool|float|int|string|null> $values
+     * @param array<string, bool|float|int|string|null> $values the stored rows; null = a row that holds null
      */
     public function __construct(public array $values = [], private readonly ?Throwable $failWith = null)
     {
@@ -34,6 +39,7 @@ final class RecordingInstanceSettings implements InstanceSettingsInterface
 
     public function get(string $key): bool|float|int|string|null
     {
+        ++$this->reads;
         if ($this->failWith instanceof Throwable) {
             throw $this->failWith;
         }
@@ -87,7 +93,7 @@ final class RecordingInstanceSettings implements InstanceSettingsInterface
 
     public function isOverridden(string $key): bool
     {
-        return false;
+        return array_key_exists($key, $this->values);
     }
 
     public function getSection(string $section): array

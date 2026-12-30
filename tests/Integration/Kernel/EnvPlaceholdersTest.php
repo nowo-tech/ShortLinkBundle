@@ -7,9 +7,11 @@ namespace Nowo\ShortLinkBundle\Tests\Integration\Kernel;
 use Nowo\ShortLinkBundle\Domain\Model\LinkKind;
 use Nowo\ShortLinkBundle\Domain\Model\TenantKey;
 use Nowo\ShortLinkBundle\Domain\Port\ShortLinkQuotaInterface;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\DependencyInjection\Exception\EnvNotFoundException;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 
 /**
@@ -30,6 +32,7 @@ final class EnvPlaceholdersTest extends KernelTestCase
         yield 'code.quarantine' => [['code' => ['quarantine' => '%env(SL_QUARANTINE)%']], ['SL_QUARANTINE' => 'P30D']];
         yield 'click_log.retention' => [['click_log' => ['retention' => '%env(SL_RETENTION)%']], ['SL_RETENTION' => 'P90D']];
         yield 'click_log.rollup.retention' => [['click_log' => ['rollup' => ['retention' => '%env(SL_ROLLUP)%']]], ['SL_ROLLUP' => 'P5Y']];
+        yield 'click_log.rollup.lag_days' => [['click_log' => ['rollup' => ['lag_days' => '%env(int:SL_LAG)%']]], ['SL_LAG' => '3']];
         yield 'redirect.rate_limit.misses.interval' => [['redirect' => ['rate_limit' => ['misses' => ['interval' => '%env(SL_MISS)%']]]], ['SL_MISS' => '5 minutes']];
         yield 'redirect.rate_limit.hits.interval' => [['redirect' => ['rate_limit' => ['hits' => ['interval' => '%env(SL_HIT)%']]]], ['SL_HIT' => '1 hour']];
         yield 'code.custom_code_rate_limit.interval' => [['code' => ['custom_code_rate_limit' => ['interval' => '%env(SL_CODES)%']]], ['SL_CODES' => '2 minutes']];
@@ -59,6 +62,18 @@ final class EnvPlaceholdersTest extends KernelTestCase
         $quota = $services->get(ShortLinkQuotaInterface::class);
         self::assertInstanceOf(ShortLinkQuotaInterface::class, $quota);
         self::assertSame(7, $quota->limitFor(TenantKey::default(), LinkKind::manual()));
+    }
+
+    /**
+     * A variable that exists only where the purge runs: the values the pages need do not ask for it.
+     */
+    public function testTheRetentionPlaceholderIsResolvedWhenTheRetentionIsAskedFor(): void
+    {
+        $settings = $this->boot(['click_log' => ['retention' => '%env(SL_ONLY_ON_THE_CONSOLE)%'], 'quota' => ['default_limit' => 7]], [])->get(ShortLinkConfigProviderInterface::class);
+        self::assertInstanceOf(ShortLinkConfigProviderInterface::class, $settings);
+        self::assertSame(7, $settings->current()->quotaDefaultLimit);
+        $this->expectException(EnvNotFoundException::class);
+        $settings->current()->clickRetention();
     }
 
     /**

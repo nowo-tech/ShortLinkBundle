@@ -29,16 +29,18 @@ From **1.2.0**:
 composer update nowo-tech/short-link-bundle --with-dependencies
 ```
 
-No migration. No configuration change is needed: without `runtime_settings.source: instance_settings` every setting
-keeps coming from your configuration.
+No migration. The configuration of 1.2.0 stays valid, and every setting keeps coming from it unless you set
+`runtime_settings.source: instance_settings`. These changes reach every host, with or without that option:
 
 - **Status codes of the create page.** A custom code that is not available and a full plan answer 409 instead of 422 (and
   instead of 200 when the plan was already full). Check functional tests and monitoring that expect 422 there.
 - **Schedulers.** `nowo:short-link:purge` now exits with 1, and deletes nothing, when `click_log.retention` is shorter
   than `click_log.rollup.lag_days` + 1 days or longer than `click_log.rollup.retention`. The container already refused
   such literal values; a value from an environment variable used to be applied.
-- **Environment variables.** The configured settings are resolved together: an `%env()%` in `click_log.retention` is now
-  resolved in web requests too, so the variable must exist there as well as on the command line.
+- **Environment variables.** An `%env()%` in `quota.default_limit`, `ui.page_size`, `ui.stats_default_days` or
+  `ui.csv_max_days` is resolved together with the others when one of them is needed: with a counted create, also on the
+  command line. The one in `click_log.retention` is still resolved only by the purge and the rollup; with the option,
+  the settings page needs it too.
 - **Template overrides.**
   - A full copy of `ui/list.html.twig` or `ui/stats.html.twig` keeps working: the links open the pages. Add the block
     `nowo_short_link_form_dialog` to get the dialog.
@@ -49,7 +51,12 @@ keeps coming from your configuration.
   `ConfigQuota`, `PurgeCommand`, `RollupCommand` and `ShortLinkUiController` take `ShortLinkConfigProviderInterface`
   instead of values, and the controller also takes UiKit's `RemoteDialogResponder`. `Configuration::seconds()` moved to
   `ClickRetention::seconds()`.
-- `nowo-tech/instance-settings-bundle` older than 1.25 conflicts with this version.
+- **Dependencies.**
+  - `nowo-tech/transaction-doctrine` ^1.8.2 (was ^1.6). The bundle uses nothing new of it: the versions before 1.8.2 can
+    lose writes of the host application when a write unit is repeated
+    ([GHSA-9wh3-m3m5-jffx](https://github.com/nowo-tech/transaction-doctrine/security/advisories/GHSA-9wh3-m3m5-jffx)).
+  - `nowo-tech/instance-settings-bundle` older than 1.18 conflicts with this version. It is optional. Before 1.18 a value
+    read by a console command or a Messenger worker could stay in memory after it was changed.
 
 ## To 1.2.0
 

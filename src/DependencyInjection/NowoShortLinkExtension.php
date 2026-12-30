@@ -85,8 +85,10 @@ use Nowo\ShortLinkBundle\Presentation\Form\ShortLinkFilterType;
 use Nowo\ShortLinkBundle\Presentation\Form\ShortLinkType;
 use Nowo\ShortLinkBundle\Presentation\Form\StatsRangeType;
 use Nowo\ShortLinkBundle\Presentation\Routing\UiRouteLoader;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Nowo\ShortLinkBundle\Settings\ConfiguredShortLinkConfigProvider;
 use Nowo\ShortLinkBundle\Settings\InstanceSettingsShortLinkConfigProvider;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
 use Nowo\ShortLinkBundle\Settings\ShortLinkRuntimeSettingsSection;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponsePolicy;
@@ -94,6 +96,7 @@ use Nowo\TransactionDoctrine\WriteUnit\CommitLedger;
 use Nowo\TransactionDoctrine\WriteUnit\Dbal\CommitTrackingMiddleware;
 use Nowo\UiKitBundle\Dialog\RemoteDialogResponder;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
@@ -111,6 +114,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function implode;
+use function in_array;
 use function interface_exists;
 use function is_array;
 use function is_string;
@@ -395,26 +399,35 @@ final class NowoShortLinkExtension extends Extension implements PrependExtension
      */
     private function registerSettings(ContainerBuilder $container, array $config): void
     {
+        // Its own service behind a closure: an env variable in the retention is resolved when the retention is asked for.
+        $container->register(ClickRetention::class, ClickRetention::class)->setArguments([$config['click_log']['retention']]);
         $container->register(ConfiguredShortLinkConfigProvider::class, ConfiguredShortLinkConfigProvider::class)->setArguments([
-            $config['quota']['default_limit'],
-            $config['click_log']['retention'],
-            $config['ui']['page_size'],
-            $config['ui']['stats_default_days'],
-            $config['ui']['csv_max_days'],
+            (new Definition(ShortLinkConfig::class))->setArguments([
+                new ServiceClosureArgument(new Reference(ClickRetention::class)),
+                $config['quota']['default_limit'],
+                $config['ui']['page_size'],
+                $config['ui']['stats_default_days'],
+                $config['ui']['csv_max_days'],
+            ]),
         ]);
         $provider = ConfiguredShortLinkConfigProvider::class;
         if ($config['runtime_settings']['source'] === 'instance_settings') {
             if (!interface_exists($this->instanceSettingsInterface)) {
                 throw new InvalidConfigurationException('nowo_short_link.runtime_settings.source is "instance_settings", but nowo-tech/instance-settings-bundle is not installed. Install and enable it, or use source "config".');
             }
+            $bundles = $container->hasParameter('kernel.bundles') ? $container->getParameter('kernel.bundles') : [];
+            if (!in_array(NowoInstanceSettingsBundle::class, (array) $bundles, true)) {
+                throw new InvalidConfigurationException('nowo_short_link.runtime_settings.source is "instance_settings", but NowoInstanceSettingsBundle is not enabled in this environment. Add it to config/bundles.php, or use source "config".');
+            }
             $container->register(InstanceSettingsShortLinkConfigProvider::class, InstanceSettingsShortLinkConfigProvider::class)->setArguments([
                 new Reference(InstanceSettingsInterface::class),
                 new Reference(ConfiguredShortLinkConfigProvider::class),
                 new Reference(TransientFailureDetectorInterface::class),
+                new Reference(ClickTables::class),
                 new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
             ]);
             $container->register(ShortLinkRuntimeSettingsSection::class, ShortLinkRuntimeSettingsSection::class)
-                ->setArguments([$config['click_log']['rollup']['lag_days'], $config['click_log']['rollup']['retention']])
+                ->setArguments([new Reference(ConfiguredShortLinkConfigProvider::class), $config['click_log']['rollup']['lag_days'], $config['click_log']['rollup']['retention']])
                 ->addTag(NowoInstanceSettingsBundle::SECTION_TAG);
             $provider = InstanceSettingsShortLinkConfigProvider::class;
         }

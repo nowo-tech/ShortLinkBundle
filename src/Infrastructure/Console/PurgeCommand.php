@@ -46,7 +46,7 @@ final class PurgeCommand extends Command
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $retention = $this->settings->current()->clickRetention;
+        $retention = $this->settings->current()->clickRetention();
         $problem   = $retention->problem($this->lagDays, $this->rollupRetention);
         if ($problem !== null) {
             $output->writeln(sprintf('Nothing purged: %s', $problem));

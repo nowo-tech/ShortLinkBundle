@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ShortLinkBundle\Tests\Fixtures;
 
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
 
@@ -12,7 +13,7 @@ use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
  */
 final class MutableShortLinkConfigProvider implements ShortLinkConfigProviderInterface
 {
-    public function __construct(public ShortLinkConfig $config = new ShortLinkConfig())
+    public function __construct(public ShortLinkConfig $config = new ShortLinkConfig(new ClickRetention('P90D')))
     {
     }
 

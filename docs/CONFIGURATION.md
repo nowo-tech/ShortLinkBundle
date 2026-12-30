@@ -131,13 +131,14 @@ Keys read at runtime accept an env placeholder (`%env(…)%`, integers as `%env(
 `quota.default_limit`, `code.quarantine`, `click_log.retention`, `click_log.rollup.retention`, the rate-limit
 `interval` and `limit` keys, `ui.tenant_route_parameter`, `ui.page_size` and the other integers, `code.reserved`,
 `target.self_paths`, `target.own_hosts` and `target.denylist.hosts`. Their value is checked when it is read; a
-retention that cannot be applied makes the purge fail without deleting anything. `redirect.path_prefix`,
-`ui.path_prefix`, `doctrine.table_prefix`, `target.allow_own_host` and `runtime_settings.source` are used while the container and the routes are compiled and
-refuse an env placeholder.
+retention that cannot be applied makes the purge fail without deleting anything. `click_log.retention` is resolved only
+when the purge, the rollup or the settings section asks for it. `redirect.path_prefix`, `ui.path_prefix`,
+`doctrine.table_prefix`, `target.allow_own_host` and `runtime_settings.source` are used while the container and the
+routes are compiled and refuse an env placeholder.
 
 ## Settings and where they come from
 
-Every setting comes from this configuration (literal values or environment variables). Five of them, the **runtime
+Every setting comes from this configuration (literal values or environment variables). Three of them, the **runtime
 settings**, can also come from the database, so an administrator changes them without a deploy: the ones whose
 "Env-only" column says `no` in [All settings](#all-settings). The bundle reads them through one port,
 `Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface`, every time it needs a value: a change applies to the
@@ -145,7 +146,7 @@ next request, also in a FrankenPHP worker that keeps the kernel booted.
 
 ### Settings from the database
 
-With [InstanceSettingsBundle](https://github.com/nowo-tech/InstanceSettingsBundle) (^1.25) installed and enabled:
+With [InstanceSettingsBundle](https://github.com/nowo-tech/InstanceSettingsBundle) (^1.18) installed and enabled:
 
 ```yaml
 nowo_short_link:
@@ -157,21 +158,32 @@ The bundle then adds the section `short_link` to the settings page:
 
 | Field | Replaces | Accepts |
 | --- | --- | --- |
-| `quota_default_limit` | `quota.default_limit` | integer ≥ 0 |
 | `click_log_retention` | `click_log.retention` | ISO 8601 duration, at least `click_log.rollup.lag_days` + 1 days and at most `click_log.rollup.retention` |
 | `page_size` | `ui.page_size` | 10..100 |
 | `stats_default_days` | `ui.stats_default_days` | 1..366 |
-| `csv_max_days` | `ui.csv_max_days` | 1..366 |
 
-- **An empty field keeps the configured value.** "Unlimited" and "keep raw clicks" are therefore set by leaving the
-  field empty *and* the configuration at `null`; the database cannot store them over a configured value.
-- **A number out of its bounds** (written to the store without the form) is brought to the nearest bound.
-- **A wrong retention deletes nothing.** `nowo:short-link:purge` prints the reason, deletes nothing at all and exits
-  with 1; `nowo:short-link:rollup` still rolls the days that were never rolled, and recomputes none.
-- **When the store cannot be read** the configured value applies and a warning is logged with the field and the exception
-  class, never the message. The exceptions: the retention is then unusable (as above), because the configured one could
-  be shorter than the stored one; and a lock conflict is rethrown and answered as such ([CONCURRENCY.md](CONCURRENCY.md)).
-- `quota.default_limit` is used by the built-in quota only: with `quota.provider` your service decides.
+Limits are not in the section: `quota.default_limit` and `ui.csv_max_days` come from the configuration. The port serves
+them too, so your own provider can decide them (below).
+
+- **An empty field keeps the configured value**, which the form shows under the field. Emptying the retention can
+  therefore shorten it: with `P5Y` stored and `P90D` configured, the next purge deletes everything older than 90 days.
+  "Keep raw clicks" is an empty field *and* `click_log.retention: null`; the database cannot store it over a configured
+  value.
+- **A number out of its bounds** (written to the store without the form) is brought to the nearest bound; a stored value
+  that is not a number counts as empty.
+- **A wrong retention deletes nothing.** That includes a row that exists but holds something else than a text (written
+  without the form, or by a data migration): it is not an empty field. `nowo:short-link:purge` prints the reason,
+  deletes nothing at all and exits with 1; `nowo:short-link:rollup` still rolls the days that were never rolled, and
+  recomputes none.
+- **When the store cannot be read** the first failure ends the reading: one warning with the exception class, never the
+  message, and the configured values apply. The retention is then unusable (as above), because the configured one could be
+  shorter than the stored one.
+- **Two failures are rethrown** instead: a lock conflict, and any failure while a transaction of the bundle is open (the
+  plan limit is asked for inside the transaction that creates the link). The transaction may already be lost, and going
+  on would hide the cause behind the next statement ([CONCURRENCY.md](CONCURRENCY.md)).
+- The section shows the configured values, so with this option an environment variable in `click_log.retention` must also
+  exist in web requests; without it the settings page fails, and the other pages use the configured values and log the
+  warning.
 
 To serve the values from somewhere else, alias the port to your own service; `runtime_settings.source` stays `config`:
 
@@ -190,6 +202,11 @@ final readonly class AppShortLinkConfigProvider implements ShortLinkConfigProvid
 }
 ```
 
+`with()` keeps what you leave out. Two values have their own way to say "no limit": `withoutQuotaLimit()`, and
+`with(clickRetention: new ClickRetention(null))` to keep raw clicks. If you build a `ShortLinkConfig` yourself, the
+retention is a required argument: it is the value that deletes data. When your store holds a retention you cannot use,
+return `ClickRetention::unreadable()`; do not fall back to another one.
+
 ```yaml
 services:
     App\ShortLink\AppShortLinkConfigProvider: ~
@@ -205,11 +222,9 @@ stored about a visitor), `limit` (protects the system), `bound` (another setting
 
 | Setting | Type | Default | Secret | Env-only | Why |
 | --- | --- | --- | --- | --- | --- |
-| `quota.default_limit` | int | `null` | no | no | business: a plan limit of the product; unlimited when null |
 | `click_log.retention` | duration | `"P90D"` | no | no | business: how long the product keeps raw clicks; checked again on every purge, a wrong value deletes nothing |
 | `ui.page_size` | int | `25` | no | no | display: rows per page of the list |
 | `ui.stats_default_days` | int | `30` | no | no | display: range the statistics page opens with |
-| `ui.csv_max_days` | int | `366` | no | no | display: longest CSV export; never more than 366 |
 | `public_base_url` | string | `null` | no | yes | security: host of the printed links and of the own-origin check |
 | `redirect.path_prefix` | string | `"/s"` | no | yes | wiring: route path, compiled |
 | `redirect.status` | enum | `302` | no | yes | wiring: redirect contract with caches and clients |
@@ -261,6 +276,7 @@ stored about a visitor), `limit` (protects the system), `bound` (another setting
 | `access.manage_role` | string | `"ROLE_ADMIN"` | no | yes | security: who may change links |
 | `access.enforce_in_manager` | bool | `true` | no | yes | security: access check of the PHP API |
 | `quota.provider` | string | `null` | no | yes | wiring: service id; a provider replaces `quota.default_limit` |
+| `quota.default_limit` | int | `null` | no | yes | limit: how many links a tenant can have; unlimited when null |
 | `quota.counted_kinds` | list | `["manual"]` | no | yes | wiring: validated against `kinds` at build |
 | `quota.lock_timeout` | int | `10` | no | yes | limit: database lock timeout |
 | `kinds.*.allow_custom_code` | bool | `true` | no | yes | security: whether people may choose codes |
@@ -270,6 +286,7 @@ stored about a visitor), `limit` (protects the system), `bound` (another setting
 | `ui.path_prefix` | string | `"/short-links"` | no | yes | wiring: route path, compiled |
 | `ui.tenant_route_parameter` | string | `null` | no | yes | wiring: route parameter name |
 | `ui.layout_template` | string | `null` | no | yes | wiring: Twig template name |
+| `ui.csv_max_days` | int | `366` | no | yes | limit: size of an export; never more than 366 |
 | `doctrine.entity_manager` | string | `null` | no | yes | wiring: needed to reach the database |
 | `doctrine.connection` | string | `null` | no | yes | wiring: needed to reach the database |
 | `doctrine.table_prefix` | string | `""` | no | yes | wiring: table names |

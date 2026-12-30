@@ -11,10 +11,11 @@ use function array_keys;
  * Every setting of the bundle (1.3, REQ-RUNTIME-004 rule 5): one entry per leaf of the `nowo_short_link` configuration
  * tree. The table in docs/CONFIGURATION.md has the same rows; a test compares the tree, this list and the table.
  *
- * - `source: port`: served by {@see ShortLinkConfigProviderInterface}, may come from the database. The key is the
- *   Instance Settings field name (section {@see self::SECTION}); `config` is the path of the value that applies when
- *   the field is empty.
- * - `source: config`: env-only, never read from the database; `why` is the reason.
+ * - `source: port`: may come from the database. The key is the Instance Settings field name (section
+ *   {@see self::SECTION}); `config` is the path of the value that applies when the field is empty.
+ * - `source: config`: env-only, never read from the database by this bundle; `why` is the reason. Two of them are limits
+ *   that {@see ShortLinkConfigProviderInterface} serves too (`quota.default_limit`, `ui.csv_max_days`), so a host
+ *   application can decide them in its own provider.
  *
  * The bundle has no secret and makes no HTTP request, so no entry is a secret or an outbound endpoint.
  */
@@ -23,17 +24,13 @@ final class ShortLinkSettings
     /** Instance Settings section of the runtime settings. */
     public const SECTION = 'short_link';
 
-    public const QUOTA_DEFAULT_LIMIT = 'quota_default_limit';
-
     public const CLICK_LOG_RETENTION = 'click_log_retention';
 
     public const PAGE_SIZE = 'page_size';
 
     public const STATS_DEFAULT_DAYS = 'stats_default_days';
 
-    public const CSV_MAX_DAYS = 'csv_max_days';
-
-    /** `source` of the settings served by the port. */
+    /** `source` of the settings that may come from the database. */
     public const SOURCE_PORT = 'port';
 
     /** `source` of the env-only settings. */
@@ -42,7 +39,7 @@ final class ShortLinkSettings
     /** Display value: DB-capable. */
     public const WHY_DISPLAY = 'display';
 
-    /** Product decision (a plan limit, a retention period): DB-capable. */
+    /** Product decision (a retention period): DB-capable. */
     public const WHY_BUSINESS = 'business';
 
     /** Which services, routes, templates or tables exist. */
@@ -54,7 +51,7 @@ final class ShortLinkSettings
     /** What is stored about a visitor. */
     public const WHY_PRIVACY = 'privacy';
 
-    /** Limit, rate limit or timeout that protects the system. */
+    /** Size, usage limit, rate limit or timeout. */
     public const WHY_LIMIT = 'limit';
 
     /** Fixed bound another setting is checked against. */
@@ -67,11 +64,9 @@ final class ShortLinkSettings
      */
     public const SETTINGS = [
         // Runtime settings: the configuration or, when the host application opts in, the database.
-        self::QUOTA_DEFAULT_LIMIT => ['type' => 'int', 'default' => null, 'secret' => false, 'env_only' => false, 'source' => self::SOURCE_PORT, 'config' => 'quota.default_limit', 'why' => self::WHY_BUSINESS],
         self::CLICK_LOG_RETENTION => ['type' => 'duration', 'default' => 'P90D', 'secret' => false, 'env_only' => false, 'source' => self::SOURCE_PORT, 'config' => 'click_log.retention', 'why' => self::WHY_BUSINESS],
         self::PAGE_SIZE           => ['type' => 'int', 'default' => 25, 'secret' => false, 'env_only' => false, 'source' => self::SOURCE_PORT, 'config' => 'ui.page_size', 'why' => self::WHY_DISPLAY],
         self::STATS_DEFAULT_DAYS  => ['type' => 'int', 'default' => 30, 'secret' => false, 'env_only' => false, 'source' => self::SOURCE_PORT, 'config' => 'ui.stats_default_days', 'why' => self::WHY_DISPLAY],
-        self::CSV_MAX_DAYS        => ['type' => 'int', 'default' => 366, 'secret' => false, 'env_only' => false, 'source' => self::SOURCE_PORT, 'config' => 'ui.csv_max_days', 'why' => self::WHY_DISPLAY],
 
         // Env-only (rule 6): from the bundle configuration, never from the database.
         'public_base_url'                             => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'public_base_url', 'why' => self::WHY_SECURITY],
@@ -125,6 +120,7 @@ final class ShortLinkSettings
         'access.manage_role'                          => ['type' => 'string', 'default' => 'ROLE_ADMIN', 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'access.manage_role', 'why' => self::WHY_SECURITY],
         'access.enforce_in_manager'                   => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'access.enforce_in_manager', 'why' => self::WHY_SECURITY],
         'quota.provider'                              => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'quota.provider', 'why' => self::WHY_WIRING],
+        'quota.default_limit'                         => ['type' => 'int', 'default' => null, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'quota.default_limit', 'why' => self::WHY_LIMIT],
         'quota.counted_kinds'                         => ['type' => 'list', 'default' => ['manual'], 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'quota.counted_kinds', 'why' => self::WHY_WIRING],
         'quota.lock_timeout'                          => ['type' => 'int', 'default' => 10, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'quota.lock_timeout', 'why' => self::WHY_LIMIT],
         'kinds.*.allow_custom_code'                   => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'kinds.*.allow_custom_code', 'why' => self::WHY_SECURITY],
@@ -134,6 +130,7 @@ final class ShortLinkSettings
         'ui.path_prefix'                              => ['type' => 'string', 'default' => '/short-links', 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'ui.path_prefix', 'why' => self::WHY_WIRING],
         'ui.tenant_route_parameter'                   => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'ui.tenant_route_parameter', 'why' => self::WHY_WIRING],
         'ui.layout_template'                          => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'ui.layout_template', 'why' => self::WHY_WIRING],
+        'ui.csv_max_days'                             => ['type' => 'int', 'default' => 366, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'ui.csv_max_days', 'why' => self::WHY_LIMIT],
         'doctrine.entity_manager'                     => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'doctrine.entity_manager', 'why' => self::WHY_WIRING],
         'doctrine.connection'                         => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'doctrine.connection', 'why' => self::WHY_WIRING],
         'doctrine.table_prefix'                       => ['type' => 'string', 'default' => '', 'secret' => false, 'env_only' => true, 'source' => self::SOURCE_CONFIG, 'config' => 'doctrine.table_prefix', 'why' => self::WHY_WIRING],
@@ -156,7 +153,7 @@ final class ShortLinkSettings
     }
 
     /**
-     * Keys (Instance Settings field names) of the settings the port serves.
+     * Keys (Instance Settings field names) of the settings that may come from the database.
      *
      * @return list<string>
      */

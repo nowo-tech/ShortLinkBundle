@@ -5,7 +5,8 @@
 
   Only the body block is printed, inside the dialog, whose title is the one of the opener. The form has no action: it
   posts to the URL it was loaded from. A refused submit answers 422 and this fragment again, the errors of the whole form
-  first. The actions row moves into the dialog footer; Cancel closes the dialog.
+  first. The actions row moves into the dialog footer, in the button order of the page (theme.form_actions_order); Cancel
+  closes the dialog.
 
   Override: a template that extends '@!NowoShortLinkBundle/ui/_form_fragment.html.twig' and overrides
   nowo_short_link_dialog_quota_full or nowo_short_link_dialog_form.
@@ -31,9 +32,16 @@
                             {{ form_row(child) }}
                         {% endif %}
                     {% endfor %}
+                    {# formActionsOrder() exists since UiKit 2.66; older versions print the primary first. #}
+                    {% set _order = nowo_ui_theme.formActionsOrder is defined and nowo_ui_theme.formActionsOrder == 'cancel_first' ? ['cancel', 'submit'] : ['submit', 'cancel'] %}
                     <div class="{{ nowo_ui_class('form_actions', page.bundle) }}" data-nowo-ui-dialog-actions>
-                        <button type="submit" class="{{ nowo_ui_class('btn_primary', page.bundle) }}" data-testid="short-link-dialog-submit">{{ page.submitLabel|nowo_ui_trans }}</button>
-                        <button type="button" class="{{ nowo_ui_class('btn_secondary', page.bundle) }}" data-nowo-ui-dialog-close>{{ page.cancelLabel|nowo_ui_trans }}</button>
+                        {% for _button in _order %}
+                            {% if _button == 'submit' %}
+                                <button type="submit" class="{{ nowo_ui_class('btn_primary', page.bundle) }}" data-testid="short-link-dialog-submit">{{ page.submitLabel|nowo_ui_trans }}</button>
+                            {% else %}
+                                <button type="button" class="{{ nowo_ui_class('btn_secondary', page.bundle) }}" data-nowo-ui-dialog-close>{{ page.cancelLabel|nowo_ui_trans }}</button>
+                            {% endif %}
+                        {% endfor %}
                     </div>
                 {{ form_end(page.form) }}
             {% endblock %}

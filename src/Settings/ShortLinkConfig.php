@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Nowo\ShortLinkBundle\Settings;
 
+use Closure;
+
 use function max;
 use function min;
 
@@ -11,6 +13,9 @@ use function min;
  * The runtime settings in force (1.3, REQ-RUNTIME-004), served by {@see ShortLinkConfigProviderInterface}. Immutable.
  * Numbers are clamped to the bounds of the configuration tree here, so no source can hand a consumer a value the
  * configuration would refuse. The retention is not clamped: a wrong one must stop the purge ({@see ClickRetention}).
+ *
+ * The retention is the only value that deletes data, so it has no default: whoever builds a config says how long clicks
+ * are kept.
  */
 final readonly class ShortLinkConfig
 {
@@ -36,10 +41,12 @@ final readonly class ShortLinkConfig
 
     /**
      * The defaults are those of the configuration tree.
+     *
+     * @param ClickRetention|(Closure(): ClickRetention) $clickRetention a closure is called when the retention is asked for
      */
     public function __construct(
+        private ClickRetention|Closure $clickRetention,
         ?int $quotaDefaultLimit = null,
-        public ClickRetention $clickRetention = new ClickRetention(),
         int $pageSize = 25,
         int $statsDefaultDays = 30,
         int $csvMaxDays = self::MAX_DAYS,
@@ -51,21 +58,39 @@ final readonly class ShortLinkConfig
     }
 
     /**
-     * A copy with the given overrides; null keeps the current value.
+     * How long raw clicks are kept. Resolved on demand, so an environment variable that only the purge needs is not
+     * required by the pages.
+     */
+    public function clickRetention(): ClickRetention
+    {
+        return $this->clickRetention instanceof Closure ? ($this->clickRetention)() : $this->clickRetention;
+    }
+
+    /**
+     * A copy with the given overrides; null keeps the current value ({@see self::withoutQuotaLimit()} for "no limit",
+     * `new ClickRetention(null)` for "keep raw clicks").
      */
     public function with(
-        ?int $quotaDefaultLimit = null,
         ?ClickRetention $clickRetention = null,
+        ?int $quotaDefaultLimit = null,
         ?int $pageSize = null,
         ?int $statsDefaultDays = null,
         ?int $csvMaxDays = null,
     ): self {
         return new self(
-            $quotaDefaultLimit ?? $this->quotaDefaultLimit,
             $clickRetention ?? $this->clickRetention,
+            $quotaDefaultLimit ?? $this->quotaDefaultLimit,
             $pageSize ?? $this->pageSize,
             $statsDefaultDays ?? $this->statsDefaultDays,
             $csvMaxDays ?? $this->csvMaxDays,
         );
+    }
+
+    /**
+     * A copy without a limit of links per tenant.
+     */
+    public function withoutQuotaLimit(): self
+    {
+        return new self($this->clickRetention, null, $this->pageSize, $this->statsDefaultDays, $this->csvMaxDays);
     }
 }

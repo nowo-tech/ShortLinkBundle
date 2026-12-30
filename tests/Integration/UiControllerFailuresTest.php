@@ -25,7 +25,9 @@ use Nowo\ShortLinkBundle\Domain\Model\UpdateShortLink;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkManagerInterface;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkStatsReaderInterface;
 use Nowo\ShortLinkBundle\Presentation\Controller\ShortLinkUiController;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Nowo\ShortLinkBundle\Settings\ConfiguredShortLinkConfigProvider;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\ShortLinkBundle\Tests\Fixtures\Ddd\TestAccess;
 use Nowo\ShortLinkBundle\Tests\Fixtures\Ddd\TestTenantContext;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\Host;
@@ -176,7 +178,7 @@ final class UiControllerFailuresTest extends KernelTestCase
         assert($stats instanceof ShortLinkStatsReaderInterface && $quota instanceof QuotaReader && $forms instanceof FormFactoryInterface && $twig instanceof Environment);
         assert($router instanceof UrlGeneratorInterface && $translator instanceof TranslatorInterface && $tenants instanceof TestTenantContext && $access instanceof TestAccess && $dialogs instanceof RemoteDialogResponder);
 
-        return new ShortLinkUiController($this->manager, $stats, $tenants, $access, $quota, $forms, $twig, $router, $translator, $dialogs, new ConfiguredShortLinkConfigProvider(), true, 'workspace');
+        return new ShortLinkUiController($this->manager, $stats, $tenants, $access, $quota, $forms, $twig, $router, $translator, $dialogs, new ConfiguredShortLinkConfigProvider(new ShortLinkConfig(new ClickRetention('P90D'))), true, 'workspace');
     }
 
     /**

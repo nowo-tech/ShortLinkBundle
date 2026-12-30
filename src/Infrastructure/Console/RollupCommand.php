@@ -72,7 +72,7 @@ final class RollupCommand extends Command
         }
         try {
             $max       = $input->getOption('max-days');
-            $retention = $this->settings->current()->clickRetention;
+            $retention = $this->settings->current()->clickRetention();
             $problem   = $retention->problem($this->lagDays, $this->rollupRetention);
             if ($problem !== null) {
                 $output->writeln(sprintf('No day recomputed: %s', $problem));

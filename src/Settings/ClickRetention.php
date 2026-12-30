@@ -31,12 +31,13 @@ final readonly class ClickRetention
      * @param string|null $duration the duration as configured or stored, not validated here; null = keep raw clicks
      * @param bool $readable false = the value could not be read ({@see self::unreadable()})
      */
-    public function __construct(public ?string $duration = 'P90D', private bool $readable = true)
+    public function __construct(public ?string $duration, private bool $readable = true)
     {
     }
 
     /**
-     * A retention whose stored value could not be read: it always has a problem, so nothing is deleted.
+     * A retention that is stored but could not be read, or is stored in a form that is not a text: it always has a
+     * problem, so nothing is deleted. "Nothing stored" is something else: the configured retention applies.
      */
     public static function unreadable(): self
     {
@@ -53,7 +54,7 @@ final readonly class ClickRetention
     public function problem(int $lagDays, ?string $rollupRetention): ?string
     {
         if (!$this->readable) {
-            return 'click_log.retention could not be read.';
+            return 'click_log.retention could not be read, or what is stored is not a text.';
         }
         foreach (['click_log.retention' => $this->duration, 'click_log.rollup.retention' => $rollupRetention] as $path => $duration) {
             if ($duration !== null && (!self::isDuration($duration) || preg_match('/\d{10}/', $duration) === 1 || self::seconds($duration) > self::MAX_SECONDS)) {

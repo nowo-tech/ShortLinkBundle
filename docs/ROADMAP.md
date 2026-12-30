@@ -9,7 +9,8 @@ The bundle is built slice by slice from [CONTRACT.md](CONTRACT.md) §13 (contrac
 - [Slices](#slices)
 - [Releases after the slices](#releases-after-the-slices)
 - [Road to 1.0.0](#road-to-100)
-- [Out of scope for 1.0](#out-of-scope-for-10)
+- [Next](#next)
+- [Out of scope](#out-of-scope)
 
 ## Slices
 
@@ -21,11 +22,11 @@ The bundle is built slice by slice from [CONTRACT.md](CONTRACT.md) §13 (contrac
 | **S3** stats + retention | Rollup, purge, recheck commands; stats reader; eraser (tenant, source, actor, export); Messenger message + handler (`RecordShortLinkClick`, S2) | Released (0.1.0; PR #5, audit NY fixes #6 #7) |
 | **S4** UI | List, create / edit, disable / enable / delete, stats with chart + breakdowns, CSV; translations; Twig blocks; access + tenant context; quota display; Playwright e2e + screenshots | Released (0.2.0; PR #8) |
 | **S5** docs + hardening | USAGE, CONFIGURATION, ARCHITECTURE, SECURITY, PRIVACY, PERFORMANCE, UPGRADING, worker audit, demo docs, README screenshots, Spec Kit deep baseline | Released (docs set 0.1.0, screenshots 0.2.0, Spec Kit deep baseline 0.3.0) |
-| **Audit** | REQ-SEC-004 (public unauthenticated endpoint + permission port), `bundle-req-audit` | Not started for 1.0.0 (per-release audits up to 0.7.0 done; see [Road to 1.0.0](#road-to-100)) |
+| **Audit** | REQ-SEC-004 (public unauthenticated endpoint + permission port), `bundle-req-audit` | Closed with 1.0.0 |
 
 ## Releases after the slices
 
-Status on 2026-11-23: latest tag **v0.8.0**, no open pull requests, nothing merged after 0.8.0 except docs (#25).
+Status on 2026-12-30: latest tag **v1.2.0**.
 
 | Version | Content | Status |
 | --- | --- | --- |
@@ -36,24 +37,27 @@ Status on 2026-11-23: latest tag **v0.8.0**, no open pull requests, nothing merg
 | 0.7.0 | Usage count and source retention ports (#22); demo in the UiKit platform shell (#21) | Released (0.7.0) |
 | 0.7.1 | Audit YD2 follow-ups: string tenant keys in usage counts, empty erasure batch (#23) | Released (0.7.1) |
 | 0.8.0 | Identity / access-key column declaration for the collation gate (REQ-SEC-006, #24) | Released (0.8.0) |
+| 1.0.0 | Compatibility promise; no change of code, schema or behaviour | Released (1.0.0) |
+| 1.1.0 | Layer check with Deptrac (REQ-ARCH-002) | Released (1.1.0) |
+| 1.1.1 | PHP 8.6 allowed, dependency updates | Released (1.1.1) |
+| 1.2.0 | Event delivery after the commit, `doctrine.close_open_transaction_at_boundary` | Released (1.2.0) |
+| 1.3.0 | Settings from the database (opt-in), create and edit in a dialog (#69) | In review |
 
 ## Road to 1.0.0
 
-Every slice of [CONTRACT.md](CONTRACT.md) §13 is released. The 1.0.0 criterion is the **Audit** row of §13: "Pass +
-owner OK → 1.0.0". What is left:
+Every slice of [CONTRACT.md](CONTRACT.md) §13 was released before 1.0.0 (2026-11-23). The public PHP API (ports,
+services, value objects, events, exceptions), the configuration tree, the route names and paths, the database schema and
+the Twig blocks are a semver commitment since then.
 
-1. **`bundle-req-audit` at 100 %.** The last full re-audit (2026-11-22, head `539ca19`, 0.7.1) was 123 ✅ / 19 N/A.
-   Since 0.8.0 two Spec Kit cells need a docs fix: `specs/001-baseline/code-inventory.md` does not map
-   `src/Infrastructure/Doctrine/ShortLinkExactKeyColumns.php` and its file counts are stale (REQ-SPECKIT-001 / 003).
-2. **REQ-SEC-004 audit of the 1.0.0 candidate.** The latest security appendix covers 0.7.0 (YD, with the YD2
-   findings fixed in 0.7.1); the 0.7.1 fix diff and 0.8.0 (#24) still need a delta audit up to the 1.0.0 head.
-3. **Owner OK** for 1.0.0, then the release (the release standing OK applies once audited).
+## Next
 
-Nothing is announced for removal at 1.0: there are no `@deprecated` APIs, deprecated configuration keys or BC shims
-in `src/`. At 1.0.0 the public PHP API (ports, services, value objects, events, exceptions), the configuration tree,
-the route names and paths, the database schema and the Twig blocks become a semver commitment.
+- **Edit without losing the change of somebody else.** The edit form has no version check: when two people edit the same
+  link, the last one to save wins, on the page and in the dialog. Planned: the form carries the version it was opened
+  with, and a save over a newer one is refused with what changed.
+- **The dialog form from UiKit.** `ui/_form_fragment.html.twig` prints the form row by row like UiKit's form page. When
+  UiKit offers that fragment, the bundle uses it; the block names stay.
 
-## Out of scope for 1.0
+## Out of scope
 
 Custom domains per tenant, QR codes, UTM builder, A/B links, link preview page, abuse report form, password-protected
 links, click caps, a public HTTP JSON API (Q-O13: a versioned API, disabled by default, in a later minor).

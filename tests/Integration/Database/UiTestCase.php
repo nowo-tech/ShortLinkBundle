@@ -20,6 +20,7 @@ use Nowo\ShortLinkBundle\Domain\Model\TenantKey;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkManagerInterface;
 use Nowo\ShortLinkBundle\Infrastructure\Doctrine\ClickTablesSchemaListener;
 use Nowo\ShortLinkBundle\Tests\Fixtures\ConcurrencyProbe;
+use Nowo\ShortLinkBundle\Tests\Fixtures\QueryCount;
 use Nowo\ShortLinkBundle\Tests\Fixtures\QueryCounter;
 use Nowo\ShortLinkBundle\Tests\Fixtures\RecordingListener;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\Host;
@@ -37,6 +38,7 @@ use function assert;
 use function explode;
 use function is_numeric;
 use function preg_match;
+use function rtrim;
 use function str_contains;
 use function str_repeat;
 use function str_starts_with;
@@ -91,7 +93,7 @@ abstract class UiTestCase extends KernelTestCase
             TestKernel::defaultDatabaseUrl(),
             static function (ContainerConfigurator $container, string $url) use ($configure): void {
                 $configure($container, $url);
-                $container->services()->set(QueryCounter::class)->public()->tag('doctrine.middleware');
+                $container->services()->set(QueryCount::class)->public()->set(QueryCounter::class)->args([service(QueryCount::class)])->tag('doctrine.middleware');
                 $container->services()->set(ConcurrencyProbe::class)
                     ->args([service('doctrine'), '%nowo_short_link.entity_manager%', '%nowo_short_link.table_prefix%' . ClickTablesSchemaListener::CLICK_TABLE])
                     ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => ConcurrencyProbe::REQUEST_PRIORITY])
@@ -145,12 +147,13 @@ abstract class UiTestCase extends KernelTestCase
         $disabled = $this->create('https://disabled.example/x', 'Paused');
         $this->manager()->disable($this->tenant, $disabled->id);
 
-        $counter = $this->container()->get(QueryCounter::class);
-        assert($counter instanceof QueryCounter);
-        $counter->count = 0;
-        $crawler        = $this->client->request('GET', self::BASE);
+        $queries = $this->container()->get(QueryCount::class);
+        assert($queries instanceof QueryCount);
+        $queries->statements = 0;
+        $crawler             = $this->client->request('GET', self::BASE);
         self::assertSame(200, $this->httpStatus());
-        self::assertLessThanOrEqual(4, $counter->count, 'list page query budget (REQ-PERF-001)');
+        self::assertGreaterThan(0, $queries->statements, 'the counter counts');
+        self::assertLessThanOrEqual(4, $queries->statements, 'list page query budget (REQ-PERF-001)');
         self::assertCount(10, $crawler->filter('tbody tr'));
         $next = $crawler->filter('[data-testid="short-link-next"]');
         self::assertCount(1, $next);
@@ -388,6 +391,34 @@ abstract class UiTestCase extends KernelTestCase
         self::assertSame(204, $this->httpStatus());
         self::assertSame(self::BASE, $this->client->getResponse()->headers->get('X-Nowo-Redirect'));
         self::assertSame('https://example.com/new', $this->manager()->find($this->tenant, $link->id)?->target->toString());
+    }
+
+    /**
+     * The dialog header chooses the template, never who may see it.
+     */
+    public function testTheDialogRequestKeepsTheAccessAndTenantChecks(): void
+    {
+        $this->boot();
+        $link  = $this->create('https://example.com');
+        $other = $this->create('https://example.org', null, $this->otherTenant);
+        $form  = ['short_link' => ['target' => 'https://example.com/changed']];
+
+        foreach (['GET', 'POST'] as $method) {
+            $this->client->request($method, self::BASE . '/' . $other->id->value . '/edit', $method === 'POST' ? $form : [], [], self::DIALOG);
+            self::assertSame(404, $this->httpStatus(), $method . ': another tenant\'s id is not found');
+            self::assertStringNotContainsString('example.org', $this->html());
+        }
+
+        $this->grant($this->tenant, false);
+        foreach (['/new', '/' . $link->id->value . '/edit'] as $path) {
+            foreach (['GET', 'POST'] as $method) {
+                $this->client->request($method, self::BASE . $path, $method === 'POST' ? $form : [], [], self::DIALOG);
+                self::assertSame(403, $this->httpStatus(), $method . ' ' . $path . ': a viewer cannot change links');
+                self::assertStringNotContainsString('name="short_link', $this->html());
+            }
+        }
+        self::assertSame(1, $this->linkCount());
+        self::assertSame('https://example.com', rtrim((string) $this->manager()->find($this->tenant, $link->id)?->target->toString(), '/'));
     }
 
     private function assertOpener(Crawler $crawler, string $testId, string $href, string $title): void

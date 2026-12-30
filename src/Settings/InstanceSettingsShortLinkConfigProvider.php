@@ -6,6 +6,7 @@ namespace Nowo\ShortLinkBundle\Settings;
 
 use Nowo\InstanceSettingsBundle\Settings\InstanceSettingsInterface;
 use Nowo\ShortLinkBundle\Domain\Port\TransientFailureDetectorInterface;
+use Nowo\ShortLinkBundle\Infrastructure\Persistence\ClickTables;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
@@ -15,21 +16,21 @@ use Throwable;
  * keeps the configured value. Only the keys of {@see ShortLinkSettings::runtimeKeys()} are read.
  *
  * Reads the store on every call and keeps nothing: Instance Settings memoizes per request and forgets when a section is
- * saved. A value that cannot be read falls back to the configured one with a warning (key and exception class only), with
- * two exceptions: the retention becomes unusable, because falling back could delete clicks an administrator chose to
- * keep; and a lock conflict is rethrown, because the transaction the caller is in may already be lost
- * (REQ-RUNTIME-003 rule 8).
+ * saved. When the store fails, the first failure ends the reading: the configured values apply, except the retention,
+ * which becomes unusable, because the configured one could delete clicks an administrator chose to keep.
  */
 final readonly class InstanceSettingsShortLinkConfigProvider implements ShortLinkConfigProviderInterface
 {
     /**
      * @param InstanceSettingsInterface $settings the store
      * @param ShortLinkConfigProviderInterface $configured the values of the fields left empty
+     * @param ClickTables $tables names the connection whose open transaction a failed read may have broken
      */
     public function __construct(
         private InstanceSettingsInterface $settings,
         private ShortLinkConfigProviderInterface $configured,
         private TransientFailureDetectorInterface $transient,
+        private ClickTables $tables,
         private ?LoggerInterface $logger = null,
     ) {
     }
@@ -39,44 +40,43 @@ final readonly class InstanceSettingsShortLinkConfigProvider implements ShortLin
      */
     public function current(): ShortLinkConfig
     {
-        return $this->configured->current()->with(
-            quotaDefaultLimit: $this->int(ShortLinkSettings::QUOTA_DEFAULT_LIMIT),
-            clickRetention: $this->clickRetention(),
-            pageSize: $this->int(ShortLinkSettings::PAGE_SIZE),
-            statsDefaultDays: $this->int(ShortLinkSettings::STATS_DEFAULT_DAYS),
-            csvMaxDays: $this->int(ShortLinkSettings::CSV_MAX_DAYS),
-        );
-    }
+        $configured = $this->configured->current();
 
-    private function int(string $key): ?int
-    {
         try {
-            return $this->settings->getInt(ShortLinkSettings::SECTION . '.' . $key);
+            return $configured->with(
+                clickRetention: $this->clickRetention(),
+                pageSize: $this->settings->getInt(self::key(ShortLinkSettings::PAGE_SIZE)),
+                statsDefaultDays: $this->settings->getInt(self::key(ShortLinkSettings::STATS_DEFAULT_DAYS)),
+            );
         } catch (Throwable $exception) {
-            $this->unreadable($key, $exception);
+            // A lock conflict, or any failure inside an open transaction, may have lost that transaction: the caller must
+            // not go on with it (REQ-RUNTIME-003 rule 8).
+            if ($this->transient->isTransient($exception) || $this->tables->linkConnection()->isTransactionActive()) {
+                throw $exception;
+            }
+            $this->logger?->warning('nowo_short_link: the instance settings could not be read ({exception_class}); the configured values apply and nothing is purged.', ['exception_class' => $exception::class]);
 
-            return null;
+            return $configured->with(clickRetention: ClickRetention::unreadable());
         }
     }
 
+    /**
+     * Null = nothing stored. Instance Settings answers null for a row whose value is not a text, too: that row is not
+     * "empty", so it must not give way to the configured retention.
+     */
     private function clickRetention(): ?ClickRetention
     {
-        try {
-            $stored = $this->settings->getString(ShortLinkSettings::SECTION . '.' . ShortLinkSettings::CLICK_LOG_RETENTION);
-        } catch (Throwable $exception) {
-            $this->unreadable(ShortLinkSettings::CLICK_LOG_RETENTION, $exception);
-
-            return ClickRetention::unreadable();
+        $key    = self::key(ShortLinkSettings::CLICK_LOG_RETENTION);
+        $stored = $this->settings->getString($key);
+        if ($stored !== null && $stored !== '') {
+            return new ClickRetention($stored);
         }
 
-        return $stored === null || $stored === '' ? null : new ClickRetention($stored);
+        return $this->settings->isOverridden($key) ? ClickRetention::unreadable() : null;
     }
 
-    private function unreadable(string $key, Throwable $exception): void
+    private static function key(string $field): string
     {
-        if ($this->transient->isTransient($exception)) {
-            throw $exception;
-        }
-        $this->logger?->warning('nowo_short_link: the setting {key} could not be read from the instance settings ({exception_class}).', ['key' => $key, 'exception_class' => $exception::class]);
+        return ShortLinkSettings::SECTION . '.' . $field;
     }
 }

@@ -125,13 +125,13 @@ final class Configuration implements ConfigurationInterface
             ->end()
             ->validate()
                 ->ifTrue(static function (array $config): bool {
-                    /** @var array{click_log: array{retention: string|null, rollup: array{lag_days: int, retention: string|null}}} $typed */
+                    /** @var array{click_log: array{retention: string|null, rollup: array{lag_days: int|string, retention: string|null}}} $typed */
                     $typed = $config;
 
                     return self::retentionProblem($typed['click_log']['retention'], $typed['click_log']['rollup']['lag_days'], $typed['click_log']['rollup']['retention']) !== null;
                 })
                 ->then(static function (array $config): array {
-                    /** @var array{click_log: array{retention: string|null, rollup: array{lag_days: int, retention: string|null}}} $typed */
+                    /** @var array{click_log: array{retention: string|null, rollup: array{lag_days: int|string, retention: string|null}}} $typed */
                     $typed = $config;
 
                     throw new InvalidConfigurationException((string) self::retentionProblem($typed['click_log']['retention'], $typed['click_log']['rollup']['lag_days'], $typed['click_log']['rollup']['retention']));
@@ -145,10 +145,10 @@ final class Configuration implements ConfigurationInterface
      * Why the literal retention settings would lose rolled clicks, or null (audit NY M3; the rule is
      * {@see ClickRetention::problem()}, which the commands apply again to the values in force).
      */
-    public static function retentionProblem(?string $retention, int $lagDays, ?string $rollupRetention): ?string
+    public static function retentionProblem(?string $retention, int|string $lagDays, ?string $rollupRetention): ?string
     {
         // An env placeholder (or the empty value Symfony validates it with) is checked at runtime by the commands.
-        if (($retention !== null && !ConfigNodes::isDuration($retention)) || ($rollupRetention !== null && !ConfigNodes::isDuration($rollupRetention))) {
+        if (is_string($lagDays) || ($retention !== null && !ConfigNodes::isDuration($retention)) || ($rollupRetention !== null && !ConfigNodes::isDuration($rollupRetention))) {
             return null;
         }
 

@@ -36,7 +36,9 @@ use Nowo\ShortLinkBundle\Domain\Port\CustomCodeLimiterInterface;
 use Nowo\ShortLinkBundle\Domain\Port\ShortLinkAccessInterface;
 use Nowo\ShortLinkBundle\Domain\Port\ShortLinkIdGeneratorInterface;
 use Nowo\ShortLinkBundle\Infrastructure\Lock\NoTenantLock;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Nowo\ShortLinkBundle\Settings\ConfiguredShortLinkConfigProvider;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\ShortLinkBundle\Tests\Fixtures\MemoryLogger;
 use Nowo\ShortLinkBundle\Tests\Fixtures\RacingStore;
 use Nowo\ShortLinkBundle\Tests\Fixtures\ScriptedStore;
@@ -301,6 +303,6 @@ final class ShortLinkManagerTest extends TestCase
             }
         };
 
-        return new ShortLinkManager($store, new CodeGenerator(new ConfigReservedCodes(), null), new ConfigReservedCodes(), new DenylistGuard(new ConfigDenylist()), $deny, new ConfigQuota(new ConfiguredShortLinkConfigProvider()), new NoTenantLock(), $ids, $urls, $events, $settings, null, $logger, $limiter);
+        return new ShortLinkManager($store, new CodeGenerator(new ConfigReservedCodes(), null), new ConfigReservedCodes(), new DenylistGuard(new ConfigDenylist()), $deny, new ConfigQuota(new ConfiguredShortLinkConfigProvider(new ShortLinkConfig(new ClickRetention('P90D')))), new NoTenantLock(), $ids, $urls, $events, $settings, null, $logger, $limiter);
     }
 }

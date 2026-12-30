@@ -40,7 +40,9 @@ use Nowo\ShortLinkBundle\Infrastructure\Guard\OutboundUrlGuardBridge;
 use Nowo\ShortLinkBundle\Infrastructure\Persistence\ClickTables;
 use Nowo\ShortLinkBundle\Infrastructure\Persistence\DbalClickMaintenance;
 use Nowo\ShortLinkBundle\Infrastructure\Persistence\DbalEraser;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Nowo\ShortLinkBundle\Settings\ConfiguredShortLinkConfigProvider;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\ShortLinkBundle\Tests\Fixtures\MemoryLogger;
 use Nowo\ShortLinkBundle\Tests\Fixtures\ScriptedStore;
 use PHPUnit\Framework\TestCase;
@@ -289,7 +291,7 @@ final class StatsInfrastructureTest extends TestCase
         $locks    = new LockFactory(new InMemoryStore());
         $held     = $locks->createLock('nowo_short_link.rollup');
         $held->acquire();
-        $command = new RollupCommand(new DbalClickMaintenance(new ClickTables($registry)), new ConfiguredShortLinkConfigProvider(), locks: $locks);
+        $command = new RollupCommand(new DbalClickMaintenance(new ClickTables($registry)), new ConfiguredShortLinkConfigProvider(new ShortLinkConfig(new ClickRetention('P90D'))), locks: $locks);
         $tester  = new CommandTester($command);
         $tester->execute([]);
         self::assertStringContainsString('Another rollup is running.', $tester->getDisplay());

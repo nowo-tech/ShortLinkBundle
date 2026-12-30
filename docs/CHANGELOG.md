@@ -27,10 +27,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Runtime settings from the database** (opt-in, REQ-RUNTIME-004): `runtime_settings.source: instance_settings` serves
-  the plan limit, the click retention, the page size, the default statistics range and the longest CSV export from a
-  `short_link` section of InstanceSettingsBundle (^1.25); an empty field keeps the configured value. The bundle reads
-  them through the new port `Settings\ShortLinkConfigProviderInterface` on every use, so a change applies to the next
-  request without a rebuild, also in FrankenPHP worker mode. Without the option nothing changes.
+  the click retention, the page size and the default statistics range from a `short_link` section of
+  InstanceSettingsBundle (^1.18). An empty field keeps the configured value, which the form shows; a stored retention that
+  cannot be used deletes nothing. Limits (`quota.default_limit`, `ui.csv_max_days`) stay in the configuration.
+- The port `Settings\ShortLinkConfigProviderInterface` serves these settings and the two limits. The bundle reads it on
+  every use, so a change applies to the next request without a rebuild, also in FrankenPHP worker mode, and a host
+  application can replace it with its own provider.
 - `Settings\ShortLinkSettings::settings()` and the table "All settings" in CONFIGURATION.md: every setting with its type,
   default and the reason why it may or may not come from the database.
 - **Create and edit open in a dialog** (UiKit remote form dialog) from the list and the statistics page. The pages stay,
@@ -45,10 +47,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   only when the container is built: a value that cannot be applied (for example from an environment variable) deletes
   nothing, prints the reason and exits with 1. `nowo:short-link:rollup` then recomputes no day.
 - `click_log.retention` and `click_log.rollup.retention` longer than 1000 years are refused.
-- `nowo-tech/transaction-doctrine` ^1.8.1 (was ^1.6).
+- `nowo-tech/transaction-doctrine` ^1.8.2 (was ^1.6): the versions before 1.8.2 can lose writes of the host
+  application when a write unit is repeated ([GHSA-9wh3-m3m5-jffx](https://github.com/nowo-tech/transaction-doctrine/security/advisories/GHSA-9wh3-m3m5-jffx)).
+- `nowo-tech/instance-settings-bundle` older than 1.18 conflicts with the bundle: it can serve old values in a worker.
 
 ### Fixed
 
+- An environment variable in `click_log.rollup.lag_days` broke the container build with a `TypeError`.
 - With UiKit 2.81 or newer the create and edit pages printed the errors of the whole form twice.
 
 ## [1.2.0] - 2026-12-14

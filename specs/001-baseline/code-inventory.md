@@ -185,5 +185,5 @@ Scope: every file under `src/`. Audit command: `find src -type f | wc -l` → **
 | `src/Settings/ShortLinkRuntimeSettingsSection.php` | Runtime settings | FR-SETTINGS-001 |
 | `src/Settings/ShortLinkSettings.php` | Runtime settings | FR-SETTINGS-001 |
 
-| Total production sources | 166 |
+| Total production sources | 176 |
 | --- | --- |

@@ -21,7 +21,9 @@ use Nowo\ShortLinkBundle\Infrastructure\RateLimit\RateLimiterCustomCodeLimiter;
 use Nowo\ShortLinkBundle\Presentation\Csv\StatsCsv;
 use Nowo\ShortLinkBundle\Presentation\Routing\UiRouteLoader;
 use Nowo\ShortLinkBundle\Presentation\View\DailyChart;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Nowo\ShortLinkBundle\Settings\ConfiguredShortLinkConfigProvider;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\ShortLinkBundle\Tests\Fixtures\ScriptedStore;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
@@ -111,9 +113,9 @@ final class UiPiecesTest extends TestCase
 
     public function testTheQuotaReaderAnswersOnlyForCountedKindsWithALimit(): void
     {
-        $reader = new QuotaReader(new ScriptedStore(), new ConfigQuota(new ConfiguredShortLinkConfigProvider()), new ManagerSettings());
+        $reader = new QuotaReader(new ScriptedStore(), new ConfigQuota(new ConfiguredShortLinkConfigProvider(new ShortLinkConfig(new ClickRetention('P90D')))), new ManagerSettings());
         self::assertNull($reader->usage(TenantKey::default(), LinkKind::manual()), 'no limit');
-        $reader = new QuotaReader(new ScriptedStore(), new ConfigQuota(new ConfiguredShortLinkConfigProvider(3)), new ManagerSettings());
+        $reader = new QuotaReader(new ScriptedStore(), new ConfigQuota(new ConfiguredShortLinkConfigProvider(new ShortLinkConfig(new ClickRetention('P90D'), 3))), new ManagerSettings());
         self::assertNull($reader->usage(TenantKey::default(), LinkKind::email()), 'e-mail links are not counted');
         $usage = $reader->usage(TenantKey::default(), LinkKind::manual());
         self::assertInstanceOf(QuotaUsage::class, $usage);

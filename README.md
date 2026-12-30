@@ -43,8 +43,8 @@ The PHP API, the redirect, statistics and the management UI:
   per send through `bySource()`, GDPR export / erasure per send, tenant and actor.
 - **UI** on UiKit + FormKit: list, create / edit in a dialog (or its page without JavaScript), disable / enable / delete,
   stats with a chart and breakdowns, CSV.
-- **Settings** from the configuration or, opt-in, from the database (plan limit, click retention, page size, statistics and
-  CSV ranges), read on every use ([docs/CONFIGURATION.md](docs/CONFIGURATION.md#settings-and-where-they-come-from)).
+- **Settings** from the configuration or, opt-in, from the database (click retention, page size, statistics
+  range), read on every use ([docs/CONFIGURATION.md](docs/CONFIGURATION.md#settings-and-where-they-come-from)).
 
 ## Installation
 

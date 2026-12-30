@@ -191,7 +191,7 @@ class StatsRetentionTest extends KernelTestCase
         $rows = $this->dailyRows();
 
         foreach (['P1D', 'soon', 'P9999999999D', null] as $wrong) {
-            $settings->config = new ShortLinkConfig(clickRetention: $wrong === null ? ClickRetention::unreadable() : new ClickRetention($wrong));
+            $settings->config = new ShortLinkConfig($wrong === null ? ClickRetention::unreadable() : new ClickRetention($wrong));
             $purge            = new CommandTester((new Application($this->kernel))->find('nowo:short-link:purge'));
             self::assertSame(1, $purge->execute([]), 'the scheduler sees a failure');
             self::assertStringStartsWith('Nothing purged: click_log.retention', $purge->getDisplay());
@@ -201,12 +201,12 @@ class StatsRetentionTest extends KernelTestCase
         }
         $this->clock()->modify('-366 days');
         $rollup = $this->runCommand('nowo:short-link:rollup');
-        self::assertStringStartsWith('No day recomputed: click_log.retention could not be read.', $rollup);
+        self::assertStringStartsWith('No day recomputed: click_log.retention could not be read', $rollup);
         self::assertStringEndsWith('Rolled 1 day(s).', $rollup, 'the day not rolled yet; none of the last lag_days again');
 
-        $settings->config = new ShortLinkConfig(clickRetention: new ClickRetention(null));
+        $settings->config = new ShortLinkConfig(new ClickRetention(null));
         self::assertSame('Purged 0 click(s), 0 rollup row(s), 0 tombstone(s).', $this->runCommand('nowo:short-link:purge'));
-        $settings->config = new ShortLinkConfig(clickRetention: new ClickRetention('P30D'));
+        $settings->config = new ShortLinkConfig(new ClickRetention('P30D'));
         self::assertSame('Purged 2 click(s), 0 rollup row(s), 0 tombstone(s).', $this->runCommand('nowo:short-link:purge'));
         self::assertSame(1, $this->clickCount());
     }

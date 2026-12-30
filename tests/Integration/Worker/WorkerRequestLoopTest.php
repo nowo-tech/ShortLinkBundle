@@ -12,6 +12,7 @@ use Nowo\ShortLinkBundle\Domain\Model\TargetUrl;
 use Nowo\ShortLinkBundle\Domain\Model\TenantKey;
 use Nowo\ShortLinkBundle\Domain\Port\ShortLinkQuotaInterface;
 use Nowo\ShortLinkBundle\Domain\Port\TargetGuardInterface;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
 use Nowo\ShortLinkBundle\Tests\Fixtures\MutableShortLinkConfigProvider;
@@ -138,7 +139,7 @@ final class WorkerRequestLoopTest extends KernelTestCase
         self::assertInstanceOf(HttpKernelInterface::class, $http);
 
         foreach ([null, 3, 0, null, 7] as $limit) {
-            $settings->config = new ShortLinkConfig($limit);
+            $settings->config = new ShortLinkConfig(new ClickRetention('P90D'), $limit);
             self::assertSame(200, $http->handle(Request::create('/echo'), HttpKernelInterface::MAIN_REQUEST, false)->getStatusCode());
             self::assertSame($limit, $quota->limitFor(TenantKey::default(), LinkKind::manual()));
         }

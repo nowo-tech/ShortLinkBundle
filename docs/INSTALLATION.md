@@ -16,8 +16,8 @@
 - `nowo-tech/ui-kit-bundle` ^2.49, `nowo-tech/form-kit-bundle` ^2.22 and `nowo-tech/outbound-url-guard-bundle` ^1.5
   (installed with the package; the UI stays off until `ui.enabled: true`).
 - Optional: `symfony/messenger` (click write mode `messenger`), `symfony/lock` (exact plan limits under concurrency),
-  `nowo-tech/instance-settings-bundle` ^1.25 (runtime settings from the database).
-- The package is built slice by slice (S0 today, no tag yet): see [ROADMAP.md](ROADMAP.md) before you depend on it.
+  `nowo-tech/instance-settings-bundle` ^1.18 (runtime settings from the database).
+- What is planned and what is not: [ROADMAP.md](ROADMAP.md).
 
 ## Install
 
@@ -43,10 +43,10 @@ The package ships Twig templates (REQ-TWIG-004): install `twig/extra-bundle` (re
 
 ## Database
 
-S0 creates no table. From S1 the bundle adds `nowo_short_link` (ORM entity) and the DBAL tables
-`nowo_short_link_click`, `nowo_short_link_click_daily` and `nowo_short_link_rollup_day` (all with
+The bundle adds `nowo_short_link` (ORM entity) and the DBAL tables `nowo_short_link_click`,
+`nowo_short_link_click_daily` and `nowo_short_link_rollup_day` (all with
 `doctrine.table_prefix`); generate the migration on the host with `doctrine:migrations:diff`. The reference DDL is in
-[CONTRACT.md](CONTRACT.md) §5 and will be copied to [UPGRADING.md](UPGRADING.md) with the release that adds it.
+[CONTRACT.md](CONTRACT.md) §5.
 
 ## Next steps
 

@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Nowo\ShortLinkBundle\Tests\Unit\Settings;
 
+use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Driver\AbstractException;
 use Doctrine\DBAL\Exception\DeadlockException;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\ManagerRegistry;
 use Nowo\InstanceSettingsBundle\NowoInstanceSettingsBundle;
 use Nowo\InstanceSettingsBundle\Section\SettingField;
 use Nowo\ShortLinkBundle\Application\Default\ConfigQuota;
@@ -14,6 +17,7 @@ use Nowo\ShortLinkBundle\DependencyInjection\NowoShortLinkExtension;
 use Nowo\ShortLinkBundle\Domain\Port\TransientFailureDetectorInterface;
 use Nowo\ShortLinkBundle\Infrastructure\Console\PurgeCommand;
 use Nowo\ShortLinkBundle\Infrastructure\Console\RollupCommand;
+use Nowo\ShortLinkBundle\Infrastructure\Persistence\ClickTables;
 use Nowo\ShortLinkBundle\Infrastructure\Persistence\DbalTransientFailureDetector;
 use Nowo\ShortLinkBundle\Presentation\Controller\ShortLinkUiController;
 use Nowo\ShortLinkBundle\Settings\ClickRetention;
@@ -33,14 +37,15 @@ use Symfony\Component\Config\Definition\ArrayNode;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\NodeInterface;
 use Symfony\Component\Config\Definition\PrototypedArrayNode;
+use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\Validator\Validation;
 
 use function array_map;
 use function array_pop;
 use function array_values;
-use function count;
 use function dirname;
 use function file_get_contents;
 use function in_array;
@@ -61,26 +66,38 @@ final class RuntimeSettingsTest extends TestCase
 {
     public function testTheDefaultsAreThoseOfTheConfigurationTree(): void
     {
-        self::assertEquals(new ShortLinkConfig(), (new ConfiguredShortLinkConfigProvider())->current());
-        $config = new ShortLinkConfig();
+        $retention = new ClickRetention('P90D');
+        $config    = new ShortLinkConfig($retention);
         self::assertNull($config->quotaDefaultLimit);
-        self::assertSame('P90D', $config->clickRetention->duration);
+        self::assertSame($retention, $config->clickRetention());
         self::assertSame([25, 30, 366], [$config->pageSize, $config->statsDefaultDays, $config->csvMaxDays]);
+        self::assertSame($config, (new ConfiguredShortLinkConfigProvider($config))->current());
     }
 
     public function testNumbersAreClampedToTheConfigurationBounds(): void
     {
-        $low = new ShortLinkConfig(-1, pageSize: 0, statsDefaultDays: 0, csvMaxDays: -5);
+        $low = new ShortLinkConfig(new ClickRetention(null), -1, pageSize: 0, statsDefaultDays: 0, csvMaxDays: -5);
         self::assertSame([0, 10, 1, 1], [$low->quotaDefaultLimit, $low->pageSize, $low->statsDefaultDays, $low->csvMaxDays]);
-        $high = new ShortLinkConfig(1_000_000, pageSize: 5000, statsDefaultDays: 5000, csvMaxDays: 5000);
+        $high = new ShortLinkConfig(new ClickRetention(null), 1_000_000, pageSize: 5000, statsDefaultDays: 5000, csvMaxDays: 5000);
         self::assertSame([1_000_000, 100, 366, 366], [$high->quotaDefaultLimit, $high->pageSize, $high->statsDefaultDays, $high->csvMaxDays]);
     }
 
     public function testOverridesReplaceOnlyWhatTheyName(): void
     {
-        $base = new ShortLinkConfig(5, new ClickRetention('P30D'), 20, 7, 14);
+        $base = new ShortLinkConfig(new ClickRetention('P30D'), 5, 20, 7, 14);
         self::assertEquals($base, $base->with());
-        self::assertEquals(new ShortLinkConfig(0, new ClickRetention('P60D'), 50, 90, 200), $base->with(0, new ClickRetention('P60D'), 50, 90, 200));
+        self::assertEquals(new ShortLinkConfig(new ClickRetention('P60D'), 0, 50, 90, 200), $base->with(new ClickRetention('P60D'), 0, 50, 90, 200));
+        self::assertEquals(new ShortLinkConfig(new ClickRetention('P30D'), null, 20, 7, 14), $base->withoutQuotaLimit());
+    }
+
+    public function testTheRetentionIsResolvedOnlyWhenAskedFor(): void
+    {
+        self::assertSame('P30D', (new ShortLinkConfig(static fn (): ClickRetention => new ClickRetention('P30D')))->clickRetention()->duration);
+
+        $config = (new ShortLinkConfig(static fn (): ClickRetention => throw new RuntimeException('asked for')))->with(pageSize: 50)->withoutQuotaLimit();
+        self::assertSame(50, $config->pageSize);
+        $this->expectExceptionMessage('asked for');
+        $config->clickRetention();
     }
 
     /**
@@ -88,11 +105,11 @@ final class RuntimeSettingsTest extends TestCase
      */
     public static function retentions(): iterable
     {
-        yield 'default' => [new ClickRetention(), null, null];
+        yield 'default' => [new ClickRetention('P90D'), null, null];
         yield 'keep raw clicks' => [new ClickRetention(null), null, null];
         yield 'exactly lag_days + 1' => [new ClickRetention('P3D'), null, null];
         yield 'as long as the rollups' => [new ClickRetention('P90D'), 'P90D', null];
-        yield 'unreadable' => [ClickRetention::unreadable(), null, 'click_log.retention could not be read.'];
+        yield 'unreadable' => [ClickRetention::unreadable(), null, 'click_log.retention could not be read'];
         yield 'empty' => [new ClickRetention(''), null, 'click_log.retention must be an ISO 8601 duration'];
         yield 'not a duration' => [new ClickRetention('90 days'), null, 'click_log.retention must be an ISO 8601 duration'];
         yield 'number that overflows' => [new ClickRetention('P9999999999D'), null, 'click_log.retention must be an ISO 8601 duration'];
@@ -119,43 +136,67 @@ final class RuntimeSettingsTest extends TestCase
 
     public function testStoredValuesReplaceTheConfiguredOnesAndTheStoreIsReadOnEveryCall(): void
     {
-        $configured = new ConfiguredShortLinkConfigProvider(5, 'P30D', 20, 7, 14);
+        $configured = new ShortLinkConfig(new ClickRetention('P30D'), 5, 20, 7, 14);
         $settings   = new RecordingInstanceSettings();
         $provider   = $this->provider($settings, $configured);
-        self::assertEquals($configured->current(), $provider->current(), 'empty fields keep the configuration');
+        self::assertEquals($configured, $provider->current(), 'empty fields keep the configuration');
 
-        $settings->values = ['short_link.quota_default_limit' => 0, 'short_link.click_log_retention' => 'P60D', 'short_link.page_size' => 50, 'short_link.stats_default_days' => 90, 'short_link.csv_max_days' => 5000];
-        self::assertEquals(new ShortLinkConfig(0, new ClickRetention('P60D'), 50, 90, 366), $provider->current());
-
-        $settings->values = ['short_link.click_log_retention' => ''];
-        self::assertEquals($configured->current(), $provider->current());
+        $settings->values = ['short_link.click_log_retention' => 'P60D', 'short_link.page_size' => 5000, 'short_link.stats_default_days' => 90];
+        self::assertEquals(new ShortLinkConfig(new ClickRetention('P60D'), 5, 100, 90, 14), $provider->current());
 
         $settings->values = ['short_link.click_log_retention' => 'soon'];
-        self::assertNotNull($provider->current()->clickRetention->problem(2, null), 'a wrong retention is reported, not replaced');
+        self::assertNotNull($provider->current()->clickRetention()->problem(2, null), 'a wrong retention is reported, not replaced');
+
+        $settings->values = ['short_link.page_size' => '50'];
+        self::assertEquals($configured, $provider->current(), 'a number of the wrong type counts as empty');
+    }
+
+    /**
+     * @return iterable<string, array{int|string|null}>
+     */
+    public static function unusableRows(): iterable
+    {
+        yield 'a number' => [365];
+        yield 'null' => [null];
+        yield 'an empty text' => [''];
+    }
+
+    /**
+     * REQ-RUNTIME-004 rule 9: "a row that cannot be used" is not "no row".
+     */
+    #[DataProvider('unusableRows')]
+    public function testAStoredRetentionOfTheWrongTypeDoesNotGiveWayToTheConfiguredOne(int|string|null $stored): void
+    {
+        $config = $this->provider(new RecordingInstanceSettings(['short_link.click_log_retention' => $stored, 'short_link.page_size' => 50]))->current();
+
+        self::assertEquals(ClickRetention::unreadable(), $config->clickRetention());
+        self::assertSame(50, $config->pageSize, 'the other values are not affected');
     }
 
     public function testOnlyTheRuntimeKeysAreRead(): void
     {
-        $settings = new RecordingInstanceSettings(['short_link.click_log.rollup.lag_days' => 0, 'short_link.quota.lock_timeout' => 1]);
-        $this->provider($settings)->current();
+        $settings = new RecordingInstanceSettings(['short_link.quota_default_limit' => 1, 'short_link.csv_max_days' => 1, 'short_link.quota.lock_timeout' => 1]);
+        $config   = $this->provider($settings)->current();
 
         self::assertSame(array_map(static fn (string $key): string => 'short_link.' . $key, ShortLinkSettings::runtimeKeys()), $settings->keys);
         self::assertSame([], $settings->secretKeys);
+        self::assertSame([null, 366], [$config->quotaDefaultLimit, $config->csvMaxDays], 'limits come from the configuration');
     }
 
-    public function testAnUnreadableStoreKeepsTheConfigurationExceptTheRetention(): void
+    public function testAFailingStoreIsTriedOnceAndKeepsTheConfigurationExceptTheRetention(): void
     {
-        $logger   = new MemoryLogger();
-        $settings = new RecordingInstanceSettings([], new RuntimeException('detail that must not leak'));
-        $config   = $this->provider($settings, new ConfiguredShortLinkConfigProvider(5, 'P30D', 20, 7, 14), $logger)->current();
+        $logger     = new MemoryLogger();
+        $configured = new ShortLinkConfig(new ClickRetention('P30D'), 5, 20, 7, 14);
+        $settings   = new RecordingInstanceSettings([], new RuntimeException('detail that must not leak'));
+        $config     = $this->provider($settings, $configured, $logger)->current();
 
-        self::assertSame([5, 20, 7, 14], [$config->quotaDefaultLimit, $config->pageSize, $config->statsDefaultDays, $config->csvMaxDays]);
-        self::assertSame('click_log.retention could not be read.', $config->clickRetention->problem(2, null), 'the configured P30D could delete clicks an administrator chose to keep');
-        self::assertCount(count(ShortLinkSettings::runtimeKeys()), $logger->records);
-        self::assertSame(['key' => 'quota_default_limit', 'exception_class' => RuntimeException::class], $logger->records[0]['context']);
+        self::assertEquals($configured->with(ClickRetention::unreadable()), $config, 'the configured P30D could delete clicks an administrator chose to keep');
+        self::assertSame(1, $settings->reads);
+        self::assertCount(1, $logger->records);
+        self::assertSame(['exception_class' => RuntimeException::class], $logger->records[0]['context']);
         self::assertStringNotContainsString('must not leak', json_encode($logger->records, JSON_THROW_ON_ERROR));
 
-        self::assertEquals($config, $this->provider($settings, new ConfiguredShortLinkConfigProvider(5, 'P30D', 20, 7, 14))->current(), 'no logger');
+        self::assertEquals($config, $this->provider($settings, $configured)->current(), 'no logger');
     }
 
     public function testALockConflictOfTheStoreIsNotSwallowed(): void
@@ -164,6 +205,13 @@ final class RuntimeSettingsTest extends TestCase
         }, null);
         $this->expectExceptionObject($deadlock);
         $this->provider(new RecordingInstanceSettings([], $deadlock))->current();
+    }
+
+    public function testAFailureInsideAnOpenTransactionIsNotSwallowed(): void
+    {
+        $failure = new RuntimeException('the transaction may be lost');
+        $this->expectExceptionObject($failure);
+        $this->provider(new RecordingInstanceSettings([], $failure), openTransaction: true)->current();
     }
 
     public function testTheSettingsListIsTheConfigurationTree(): void
@@ -180,7 +228,7 @@ final class RuntimeSettingsTest extends TestCase
 
     public function testEverySettingServedByThePortIsDbCapableAndNoOther(): void
     {
-        self::assertSame(['quota_default_limit', 'click_log_retention', 'page_size', 'stats_default_days', 'csv_max_days'], ShortLinkSettings::runtimeKeys());
+        self::assertSame(['click_log_retention', 'page_size', 'stats_default_days'], ShortLinkSettings::runtimeKeys());
         $dbCapable = [ShortLinkSettings::WHY_BUSINESS, ShortLinkSettings::WHY_DISPLAY];
         foreach (ShortLinkSettings::settings() as $key => $setting) {
             $runtime = $setting['source'] === ShortLinkSettings::SOURCE_PORT;
@@ -212,7 +260,7 @@ final class RuntimeSettingsTest extends TestCase
 
     public function testTheSectionHasOneFieldPerRuntimeSetting(): void
     {
-        $section = new ShortLinkRuntimeSettingsSection();
+        $section = $this->section(new ClickRetention('P90D'));
         self::assertSame('short_link', $section->getName());
         self::assertSame('NowoShortLinkBundle', $section->getTranslationDomain());
         self::assertSame('settings.short_link.label', $section->getLabel());
@@ -221,14 +269,23 @@ final class RuntimeSettingsTest extends TestCase
         self::assertSame(ShortLinkSettings::runtimeKeys(), array_map(static fn (SettingField $field): string => $field->name, iterator_to_array($section->getFields(), false)));
     }
 
+    public function testEachFieldShowsTheConfiguredValueThatAnEmptyOneKeeps(): void
+    {
+        $shown = static fn (ShortLinkRuntimeSettingsSection $section): array => array_map(static fn (SettingField $field): array => [$field->help, $field->formOptions], iterator_to_array($section->getFields(), false));
+
+        self::assertSame([
+            ['settings.short_link.click_log_retention_help', ['help_translation_parameters' => ['%configured%' => 'P90D']]],
+            ['settings.short_link.configured_help', ['help_translation_parameters' => ['%configured%' => '25']]],
+            ['settings.short_link.configured_help', ['help_translation_parameters' => ['%configured%' => '30']]],
+        ], $shown($this->section(new ClickRetention('P90D'))));
+        self::assertSame('settings.short_link.click_log_retention_help_keep', $shown($this->section(new ClickRetention(null)))[0][0]);
+    }
+
     /**
      * @return iterable<string, array{string, int|string|null, bool}>
      */
     public static function fieldValues(): iterable
     {
-        yield 'empty quota' => ['quota_default_limit', null, true];
-        yield 'quota 0' => ['quota_default_limit', 0, true];
-        yield 'negative quota' => ['quota_default_limit', -1, false];
         yield 'empty retention' => ['click_log_retention', null, true];
         yield 'blank retention' => ['click_log_retention', '', true];
         yield 'retention' => ['click_log_retention', 'P1Y', true];
@@ -238,14 +295,13 @@ final class RuntimeSettingsTest extends TestCase
         yield 'page size' => ['page_size', 100, true];
         yield 'page size too small' => ['page_size', 9, false];
         yield 'statistics days' => ['stats_default_days', 367, false];
-        yield 'export days' => ['csv_max_days', 0, false];
     }
 
     #[DataProvider('fieldValues')]
     public function testTheFormRefusesWhatWouldNotApply(string $field, int|string|null $value, bool $valid): void
     {
         $constraints = [];
-        foreach ((new ShortLinkRuntimeSettingsSection(2, 'P2Y'))->getFields() as $candidate) {
+        foreach ($this->section(new ClickRetention('P90D'), 'P2Y')->getFields() as $candidate) {
             if ($candidate->name === $field) {
                 $constraints = $candidate->constraints;
             }
@@ -266,7 +322,10 @@ final class RuntimeSettingsTest extends TestCase
 
         self::assertSame(ConfiguredShortLinkConfigProvider::class, (string) $container->getAlias(ShortLinkConfigProviderInterface::class));
         self::assertTrue($container->getAlias(ShortLinkConfigProviderInterface::class)->isPublic());
-        self::assertSame([7, 'P30D', 50, 7, 60], $container->getDefinition(ConfiguredShortLinkConfigProvider::class)->getArguments());
+        $config = $container->getDefinition(ConfiguredShortLinkConfigProvider::class)->getArgument(0);
+        self::assertInstanceOf(Definition::class, $config);
+        self::assertEquals([new ServiceClosureArgument(new Reference(ClickRetention::class)), 7, 50, 7, 60], $config->getArguments());
+        self::assertSame(['P30D'], $container->getDefinition(ClickRetention::class)->getArguments());
         self::assertFalse($container->hasDefinition(InstanceSettingsShortLinkConfigProvider::class));
         self::assertFalse($container->hasDefinition(ShortLinkRuntimeSettingsSection::class));
 
@@ -285,7 +344,7 @@ final class RuntimeSettingsTest extends TestCase
         self::assertTrue($container->hasDefinition(ConfiguredShortLinkConfigProvider::class), 'the values of the empty fields');
         $section = $container->getDefinition(ShortLinkRuntimeSettingsSection::class);
         self::assertTrue($section->hasTag(NowoInstanceSettingsBundle::SECTION_TAG));
-        self::assertSame([5, 'P2Y'], $section->getArguments());
+        self::assertEquals([new Reference(ConfiguredShortLinkConfigProvider::class), 5, 'P2Y'], $section->getArguments());
         $transient = $container->getDefinition(InstanceSettingsShortLinkConfigProvider::class)->getArgument(2);
         self::assertInstanceOf(Reference::class, $transient);
         self::assertSame(TransientFailureDetectorInterface::class, (string) $transient);
@@ -298,9 +357,41 @@ final class RuntimeSettingsTest extends TestCase
         (new NowoShortLinkExtension('App\\Missing\\InstanceSettingsInterface'))->load([['runtime_settings' => ['source' => 'instance_settings']]], new ContainerBuilder());
     }
 
-    private function provider(RecordingInstanceSettings $settings, ShortLinkConfigProviderInterface $configured = new ConfiguredShortLinkConfigProvider(), ?LoggerInterface $logger = null): InstanceSettingsShortLinkConfigProvider
+    public function testOptInWithTheBundleNotEnabledFailsTheBuild(): void
     {
-        return new InstanceSettingsShortLinkConfigProvider($settings, $configured, new DbalTransientFailureDetector(), $logger);
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('NowoInstanceSettingsBundle is not enabled');
+        $this->loaded(['runtime_settings' => ['source' => 'instance_settings']], []);
+    }
+
+    public function testOptInOutsideAKernelFailsTheBuild(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('NowoInstanceSettingsBundle is not enabled');
+        (new NowoShortLinkExtension())->load([['runtime_settings' => ['source' => 'instance_settings']]], new ContainerBuilder());
+    }
+
+    private function provider(RecordingInstanceSettings $settings, ?ShortLinkConfig $configured = null, ?LoggerInterface $logger = null, bool $openTransaction = false): InstanceSettingsShortLinkConfigProvider
+    {
+        $connection = $this->createStub(Connection::class);
+        $connection->method('isTransactionActive')->willReturn($openTransaction);
+        $manager = $this->createStub(EntityManagerInterface::class);
+        $manager->method('getConnection')->willReturn($connection);
+        $registry = $this->createStub(ManagerRegistry::class);
+        $registry->method('getManager')->willReturn($manager);
+
+        return new InstanceSettingsShortLinkConfigProvider(
+            $settings,
+            new ConfiguredShortLinkConfigProvider($configured ?? new ShortLinkConfig(new ClickRetention('P90D'))),
+            new DbalTransientFailureDetector(),
+            new ClickTables($registry),
+            $logger,
+        );
+    }
+
+    private function section(ClickRetention $configured, ?string $rollupRetention = null): ShortLinkRuntimeSettingsSection
+    {
+        return new ShortLinkRuntimeSettingsSection(new ConfiguredShortLinkConfigProvider(new ShortLinkConfig($configured)), 2, $rollupRetention);
     }
 
     /**
@@ -331,10 +422,12 @@ final class RuntimeSettingsTest extends TestCase
 
     /**
      * @param array<string, mixed> $config
+     * @param array<string, class-string> $bundles `kernel.bundles`
      */
-    private function loaded(array $config): ContainerBuilder
+    private function loaded(array $config, array $bundles = ['NowoInstanceSettingsBundle' => NowoInstanceSettingsBundle::class]): ContainerBuilder
     {
         $container = new ContainerBuilder();
+        $container->setParameter('kernel.bundles', $bundles);
         (new NowoShortLinkExtension())->load([$config], $container);
 
         return $container;
