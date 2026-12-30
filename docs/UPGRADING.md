@@ -23,6 +23,49 @@
 
 ## Unreleased
 
+From **1.2.0**:
+
+```bash
+composer update nowo-tech/short-link-bundle --with-dependencies
+```
+
+No migration. The configuration of 1.2.0 stays valid, except a literal duration over 1000 years (`code.quarantine`,
+`click_log.retention`, `click_log.rollup.retention`), which is now refused when the container is built. Every setting
+keeps coming from it unless you set `runtime_settings.source: instance_settings`. These changes reach every host, with or without that option:
+
+- **Status codes of the create page.** A custom code that is not available and a full plan answer 409 instead of 422 (and
+  instead of 200 when the plan was already full). Check functional tests and monitoring that expect 422 there.
+- **Schedulers.** `nowo:short-link:purge` now exits with 1, and deletes nothing, when `click_log.retention` is shorter
+  than `click_log.rollup.lag_days` + 1 days or longer than `click_log.rollup.retention`. The container already refused
+  such literal values; a value from an environment variable used to be applied. It does the same when
+  `click_log.rollup.lag_days` is not between 0 and 30, or `code.quarantine` is not an ISO 8601 duration of at most 1000
+  years: check these variables where the purge runs. A literal duration over 1000 years is refused when the container is
+  built; use `null` for "forever".
+- **Environment variables.** An `%env()%` in `quota.default_limit`, `ui.page_size`, `ui.stats_default_days` or
+  `ui.csv_max_days` is resolved later than before: when that value is needed. A missing variable therefore fails on the
+  page that uses it, and no longer on the other pages. The commands do not need these four. Two others are new for a
+  command, because the retention is now checked on every run: `nowo:short-link:purge` also needs the variable of
+  `click_log.rollup.lag_days`, and `nowo:short-link:rollup` the one of `click_log.rollup.retention`.
+- **Numbers kept in range.** A value from an environment variable outside these limits is replaced by the nearest one:
+  `quota.lock_timeout` 1 to 300, `click_log.rollup.referrer_top_n` 1 to 500, and at most 64 for the IPv6 prefixes
+  (`click_log.ipv6_prefix`, `redirect.rate_limit.ipv6_prefix`).
+- **Template overrides.**
+  - A full copy of `ui/list.html.twig` or `ui/stats.html.twig` keeps working: the links open the pages. Add the block
+    `nowo_short_link_form_dialog` to get the dialog.
+  - `ui/form.html.twig` no longer calls `parent()` for the fields. A template that overrides only
+    `nowo_short_link_form_errors` or `nowo_short_link_quota_full` is not affected; see [TEMPLATES.md](TEMPLATES.md#create--edit-dialog)
+    for the same state in the dialog.
+- **Constructors** (not covered by the compatibility promise, listed for hosts that build these classes themselves):
+  `ConfigQuota`, `PurgeCommand`, `RollupCommand` and `ShortLinkUiController` take `ShortLinkConfigProviderInterface`
+  instead of values, and the controller also takes UiKit's `RemoteDialogResponder`. `Configuration::seconds()` moved to
+  `ClickRetention::seconds()`.
+- **Dependencies.**
+  - `nowo-tech/transaction-doctrine` ^1.8.2 (was ^1.6). The bundle uses nothing new of it: the versions before 1.8.2 can
+    lose writes of the host application when a write unit is repeated
+    ([GHSA-9wh3-m3m5-jffx](https://github.com/nowo-tech/transaction-doctrine/security/advisories/GHSA-9wh3-m3m5-jffx)).
+  - `nowo-tech/instance-settings-bundle` older than 1.13.1 conflicts with this version. It is optional. Before 1.13.1 a value
+    read by a console command or a Messenger worker could stay in memory after it was changed.
+
 ## To 1.2.0
 
 From **1.1.1**:

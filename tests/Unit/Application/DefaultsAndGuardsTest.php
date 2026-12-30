@@ -24,6 +24,9 @@ use Nowo\ShortLinkBundle\Domain\Model\TenantKey;
 use Nowo\ShortLinkBundle\Domain\Port\CodeBlocklistInterface;
 use Nowo\ShortLinkBundle\Domain\Port\ReservedCodeProviderInterface;
 use Nowo\ShortLinkBundle\Infrastructure\Guard\OutboundUrlGuardBridge;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
+use Nowo\ShortLinkBundle\Settings\ConfiguredShortLinkConfigProvider;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use PHPUnit\Framework\TestCase;
 
 use function array_map;
@@ -50,8 +53,8 @@ final class DefaultsAndGuardsTest extends TestCase
     public function testDefaultPorts(): void
     {
         self::assertSame('default', (new SingleTenantContext())->current()->value);
-        self::assertSame(7, (new ConfigQuota(7))->limitFor(TenantKey::default(), LinkKind::manual()));
-        self::assertNull((new ConfigQuota(null))->limitFor(TenantKey::default(), LinkKind::manual()));
+        self::assertSame(7, (new ConfigQuota(new ConfiguredShortLinkConfigProvider(new ShortLinkConfig(new ClickRetention('P90D'), 7))))->limitFor(TenantKey::default(), LinkKind::manual()));
+        self::assertNull((new ConfigQuota(new ConfiguredShortLinkConfigProvider(new ShortLinkConfig(new ClickRetention('P90D')))))->limitFor(TenantKey::default(), LinkKind::manual()));
 
         $denylist = new ConfigDenylist(['bad.example', '.evil.example']);
         foreach (['https://bad.example/x' => true, 'https://sub.bad.example' => false, 'https://evil.example' => true, 'https://a.b.evil.example' => true, 'https://notevil.example' => false] as $url => $denied) {

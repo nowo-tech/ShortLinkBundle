@@ -35,6 +35,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 use function assert;
 use function dirname;
@@ -50,8 +51,10 @@ final class PageContractTest extends PageContractTestCase
 {
     public static function pageFixtures(): iterable
     {
-        $forms   = self::forms();
-        $pages   = new ShortLinkPages(static fn (string $route, array $params = []): string => '/t/acme/' . $route . ($params === [] ? '' : '?' . http_build_query($params)));
+        [$forms, $translator] = self::services();
+
+        $url     = static fn (string $route, array $params = []): string => '/t/acme/' . $route . ($params === [] ? '' : '?' . http_build_query($params));
+        $pages   = new ShortLinkPages($url, $translator);
         $links   = [self::link('aB3xY9k', ShortLinkState::Active, 'Launch <b>page</b>'), self::link('spring-sale', ShortLinkState::Disabled, null), self::link('old-link', ShortLinkState::Expired, 'Old')];
         $totals  = [$links[0]->id->value => new LinkClickTotals($links[0]->id, 12, 3)];
         $actions = [];
@@ -60,9 +63,9 @@ final class PageContractTest extends PageContractTestCase
         }
         $filters = $forms->createNamed('', ShortLinkFilterType::class)->createView();
 
-        yield 'list (manager)' => new PageFixture('@NowoShortLinkBundle/ui/list.html.twig', ['page' => $pages->list($links, $totals, $filters, false, $actions), 'next_href' => '/t/acme/next', 'first_href' => '/t/acme/first']);
-        yield 'list (viewer, filtered)' => new PageFixture('@NowoShortLinkBundle/ui/list.html.twig', ['page' => $pages->list($links, [], $filters, true, null), 'next_href' => null, 'first_href' => null]);
-        yield 'list (empty)' => new PageFixture('@NowoShortLinkBundle/ui/list.html.twig', ['page' => $pages->list([], [], $filters, false, $actions), 'next_href' => null, 'first_href' => null]);
+        yield 'list (manager)' => new PageFixture('@NowoShortLinkBundle/ui/list.html.twig', ['page' => $pages->list($links, $totals, $filters, false, $actions), 'next_href' => '/t/acme/next', 'first_href' => '/t/acme/first', 'form_dialog' => ShortLinkPages::FORM_DIALOG]);
+        yield 'list (viewer, filtered)' => new PageFixture('@NowoShortLinkBundle/ui/list.html.twig', ['page' => $pages->list($links, [], $filters, true, null), 'next_href' => null, 'first_href' => null, 'form_dialog' => null]);
+        yield 'list (empty)' => new PageFixture('@NowoShortLinkBundle/ui/list.html.twig', ['page' => $pages->list([], [], $filters, false, $actions), 'next_href' => null, 'first_href' => null, 'form_dialog' => ShortLinkPages::FORM_DIALOG]);
 
         $create = $forms->create(ShortLinkType::class, null, ['custom_code' => true]);
         yield 'create' => new PageFixture('@NowoShortLinkBundle/ui/form.html.twig', ['page' => $pages->form($create->createView(), null, new QuotaUsage(12, 50)), 'quota' => new QuotaUsage(12, 50)]);
@@ -80,6 +83,7 @@ final class PageContractTest extends PageContractTestCase
                 'presets'     => [['days' => 7, 'href' => '/t/acme/7', 'active' => false], ['days' => 30, 'href' => '/t/acme/30', 'active' => true]],
                 'chart'       => new DailyChart($daily),
                 'daily_table' => $pages->dailyTable($daily),
+                'form_dialog' => $manage ? ShortLinkPages::FORM_DIALOG : null,
                 'breakdowns'  => [
                     'referrer' => $pages->breakdownTable('referrer', [new DimensionClicks('news.example', 3, 0), new DimensionClicks('', 1, 1), new DimensionClicks(DimensionClicks::OTHER, 2, 0)]),
                     'country'  => $pages->breakdownTable('country', []),
@@ -136,9 +140,11 @@ final class PageContractTest extends PageContractTestCase
     }
 
     /**
-     * The form factory of a booted test kernel (FormKit types, CSRF on a mock session).
+     * The form factory (FormKit types, CSRF on a mock session) and the translator of a booted test kernel.
+     *
+     * @return array{FormFactoryInterface, TranslatorInterface}
      */
-    private static function forms(): FormFactoryInterface
+    private static function services(): array
     {
         $host   = Host::ddd();
         $kernel = new TestKernel('page_contract', $host->bundleConfig(['ui' => ['enabled' => true]]), null, $host->configure(), false, true);
@@ -152,7 +158,9 @@ final class PageContractTest extends PageContractTestCase
         $stack->push($request);
         $forms = $services->get('form.factory');
         assert($forms instanceof FormFactoryInterface);
+        $translator = $services->get('translator');
+        assert($translator instanceof TranslatorInterface);
 
-        return $forms;
+        return [$forms, $translator];
     }
 }

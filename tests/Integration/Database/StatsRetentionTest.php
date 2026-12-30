@@ -35,7 +35,11 @@ use Nowo\ShortLinkBundle\Domain\Service\ShortLinkEraserInterface;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkManagerInterface;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkStatsReaderInterface;
 use Nowo\ShortLinkBundle\Infrastructure\Persistence\DbalClickMaintenance;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
 use Nowo\ShortLinkBundle\Tests\Fixtures\Ddd\TestAccess;
+use Nowo\ShortLinkBundle\Tests\Fixtures\MutableShortLinkConfigProvider;
 use Nowo\ShortLinkBundle\Tests\Fixtures\RecordingListener;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\Host;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\KernelTestCase;
@@ -44,6 +48,7 @@ use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
@@ -78,10 +83,16 @@ class StatsRetentionTest extends KernelTestCase
     /**
      * @param array<string, mixed> $config
      */
-    private function boot(array $config = []): void
+    private function boot(array $config = [], bool $hostSettings = false): void
     {
         $host         = $this->host();
-        $this->kernel = $this->bootKernel($host->bundleConfig($config + ['click_log' => ['rollup' => ['referrer_top_n' => 1]]]), TestKernel::defaultDatabaseUrl(), $host->configure(), $host->kind === Host::STANDARD);
+        $configure    = $host->configure();
+        $this->kernel = $this->bootKernel($host->bundleConfig($config + ['click_log' => ['rollup' => ['referrer_top_n' => 1]]]), TestKernel::defaultDatabaseUrl(), static function (ContainerConfigurator $container, string $url) use ($configure, $hostSettings): void {
+            $configure($container, $url);
+            if ($hostSettings) {
+                $container->services()->set(MutableShortLinkConfigProvider::class)->public()->alias(ShortLinkConfigProviderInterface::class, MutableShortLinkConfigProvider::class)->public();
+            }
+        }, $host->kind === Host::STANDARD);
         $host->resetSchema($this->kernel);
         if ($host->kind === Host::STANDARD) {
             $tokens = $this->container()->get('security.token_storage');
@@ -158,6 +169,46 @@ class StatsRetentionTest extends KernelTestCase
         $this->click($other, '2026-09-01 10:00:00');
         $this->runCommand('nowo:short-link:rollup');
         self::assertSame('Purged 1 click(s), 4 rollup row(s), 0 tombstone(s).', $this->runCommand('nowo:short-link:purge'), 'rollups older than rollup.retention go');
+    }
+
+    /**
+     * REQ-RUNTIME-004 rule 9: the retention comes from the settings port on every run of the same kernel, and one that
+     * cannot be applied deletes nothing.
+     */
+    public function testTheRetentionInForceIsReadOnEveryRunAndAWrongOneDeletesNothing(): void
+    {
+        $this->boot(['click_log' => ['retention' => 'P1Y']], true);
+        $settings = $this->container()->get(MutableShortLinkConfigProvider::class);
+        self::assertInstanceOf(MutableShortLinkConfigProvider::class, $settings);
+        $link = $this->create('https://example.com');
+        $this->click($link, '2026-07-01 10:00:00');
+        $this->click($link, '2026-11-01 10:00:00');
+        $this->runCommand('nowo:short-link:rollup');
+        $this->click($link, '2026-06-30 10:00:00');
+        $deleted = $this->create('https://example.com/flyer', 'flyer');
+        $this->manager()->delete($this->tenant, $deleted->id);
+        $this->clock()->modify('+366 days');
+        $rows = $this->dailyRows();
+
+        foreach (['P1D', 'soon', 'P9999999999D', null] as $wrong) {
+            $settings->config = new ShortLinkConfig($wrong === null ? ClickRetention::unreadable() : new ClickRetention($wrong));
+            $purge            = new CommandTester((new Application($this->kernel))->find('nowo:short-link:purge'));
+            self::assertSame(1, $purge->execute([]), 'the scheduler sees a failure');
+            self::assertStringStartsWith('Nothing purged: click_log.retention', $purge->getDisplay());
+            self::assertSame(3, $this->clickCount());
+            self::assertTrue($this->store()->codeExists('flyer'), 'nothing at all is deleted');
+            self::assertSame($rows, $this->dailyRows());
+        }
+        $this->clock()->modify('-366 days');
+        $rollup = $this->runCommand('nowo:short-link:rollup');
+        self::assertStringStartsWith('No day recomputed: click_log.retention could not be read', $rollup);
+        self::assertStringEndsWith('Rolled 1 day(s).', $rollup, 'the day not rolled yet; none of the last lag_days again');
+
+        $settings->config = new ShortLinkConfig(new ClickRetention(null));
+        self::assertSame('Purged 0 click(s), 0 rollup row(s), 0 tombstone(s).', $this->runCommand('nowo:short-link:purge'));
+        $settings->config = new ShortLinkConfig(new ClickRetention('P30D'));
+        self::assertSame('Purged 2 click(s), 0 rollup row(s), 0 tombstone(s).', $this->runCommand('nowo:short-link:purge'));
+        self::assertSame(1, $this->clickCount());
     }
 
     public function testTheEmailLogListsTheLinksOfOneSend(): void

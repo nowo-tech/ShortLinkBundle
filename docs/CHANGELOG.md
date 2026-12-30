@@ -24,6 +24,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime settings from the database** (opt-in, REQ-RUNTIME-004): `runtime_settings.source: instance_settings` serves
+  the click retention, the page size and the default statistics range from a `short_link` section of
+  InstanceSettingsBundle (^1.13.1). An empty field keeps the configured value, which the form shows when it can be resolved there; a stored retention that
+  cannot be used deletes nothing. Limits (`quota.default_limit`, `ui.csv_max_days`) stay in the configuration.
+- The port `Settings\ShortLinkConfigProviderInterface` serves these settings and the two limits. The bundle reads it on
+  every use, so a change applies to the next request without a rebuild, also in FrankenPHP worker mode, and a host
+  application can replace it with its own provider.
+- `Settings\ShortLinkSettings::settings()` and the table "All settings" in CONFIGURATION.md: every setting with its type,
+  default and the reason why it may or may not come from the database.
+- **Create and edit open in a dialog** (UiKit remote form dialog) from the list and the statistics page. The pages stay,
+  for browsers without JavaScript and for new tabs. New templates `ui/_form_fragment.html.twig`,
+  `ui/_form_dialog.html.twig` and `ui/_quota_full.html.twig`, and the block `nowo_short_link_form_dialog`.
+
+### Changed
+
+- The create page answers **409** instead of 422 when the custom code is not available or the plan was filled meanwhile,
+  and 409 instead of 200 when a form is posted with the plan already full. The body is the same page. The dialog gets 422.
+- `nowo:short-link:purge` checks `click_log.retention` against `rollup.lag_days` and `rollup.retention` on every run, not
+  only when the container is built: a value that cannot be applied (for example from an environment variable) deletes
+  nothing, prints the reason and exits with 1. `nowo:short-link:rollup` then recomputes no day.
+- `click_log.retention`, `click_log.rollup.retention` and `code.quarantine` longer than 1000 years are refused.
+- `nowo:short-link:purge` checks `code.quarantine` and `click_log.rollup.lag_days` (0 to 30) too before it deletes
+  anything, and no longer prints a value it refuses.
+- `nowo-tech/transaction-doctrine` ^1.8.2 (was ^1.6): the versions before 1.8.2 can lose writes of the host
+  application when a write unit is repeated ([GHSA-9wh3-m3m5-jffx](https://github.com/nowo-tech/transaction-doctrine/security/advisories/GHSA-9wh3-m3m5-jffx)).
+- `nowo-tech/instance-settings-bundle` older than 1.13.1 conflicts with the bundle: it can serve old values in a worker.
+
+### Fixed
+
+- A number from an environment variable could be out of the range the configuration allows: `quota.lock_timeout` (a
+  negative one waits without end on MySQL), `click_log.rollup.referrer_top_n` and the IPv6 prefixes (more than 64 bits)
+  are now kept in range.
+- An environment variable in `click_log.rollup.lag_days` broke the container build with a `TypeError`.
+- With UiKit 2.81 or newer the create and edit pages printed the errors of the whole form twice.
+
 ## [1.2.0] - 2026-12-14
 
 ### Fixed

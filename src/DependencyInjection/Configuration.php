@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Nowo\ShortLinkBundle\DependencyInjection;
 
-use DateInterval;
-use DateTimeImmutable;
-use DateTimeZone;
+use Nowo\ShortLinkBundle\Domain\Model\ClientIpPrefix;
 use Nowo\ShortLinkBundle\Domain\Model\PublicBaseUrl;
+use Nowo\ShortLinkBundle\Infrastructure\Console\RollupCommand;
+use Nowo\ShortLinkBundle\Infrastructure\Persistence\DbalShortLinkStore;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponsePolicy;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
@@ -89,7 +91,7 @@ final class Configuration implements ConfigurationInterface
                             ->info('Seconds a counted create waits for the tenant\'s database lock (MySQL / MariaDB GET_LOCK, PostgreSQL advisory lock) before answering a lock conflict (409 CONFLICT_001)')
                             ->defaultValue(10)
                             ->min(1)
-                            ->max(300)
+                            ->max(DbalShortLinkStore::MAX_TENANT_LOCK_TIMEOUT)
                         ->end()
                     ->end()
                 ->end()
@@ -97,6 +99,14 @@ final class Configuration implements ConfigurationInterface
                 ->append($this->ui())
                 ->append($this->doctrine())
                 ->append($this->conflictResponse())
+                ->arrayNode('runtime_settings')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->enumNode('source')->values(['config', 'instance_settings'])->defaultValue('config')
+                            ->info('Where the runtime settings (ShortLinkSettings) come from: config = this configuration; instance_settings = the "short_link" section of nowo-tech/instance-settings-bundle, an empty field keeps the value configured here')
+                        ->end()
+                    ->end()
+                ->end()
             ->end()
             ->validate()
                 ->ifTrue(static function (array $config): bool {
@@ -118,13 +128,13 @@ final class Configuration implements ConfigurationInterface
             ->end()
             ->validate()
                 ->ifTrue(static function (array $config): bool {
-                    /** @var array{click_log: array{retention: string|null, rollup: array{lag_days: int, retention: string|null}}} $typed */
+                    /** @var array{click_log: array{retention: string|null, rollup: array{lag_days: int|string, retention: string|null}}} $typed */
                     $typed = $config;
 
                     return self::retentionProblem($typed['click_log']['retention'], $typed['click_log']['rollup']['lag_days'], $typed['click_log']['rollup']['retention']) !== null;
                 })
                 ->then(static function (array $config): array {
-                    /** @var array{click_log: array{retention: string|null, rollup: array{lag_days: int, retention: string|null}}} $typed */
+                    /** @var array{click_log: array{retention: string|null, rollup: array{lag_days: int|string, retention: string|null}}} $typed */
                     $typed = $config;
 
                     throw new InvalidConfigurationException((string) self::retentionProblem($typed['click_log']['retention'], $typed['click_log']['rollup']['lag_days'], $typed['click_log']['rollup']['retention']));
@@ -135,34 +145,17 @@ final class Configuration implements ConfigurationInterface
     }
 
     /**
-     * Why the retention settings would lose rolled clicks, or null (audit NY M3): raw clicks must outlive the days the
-     * rollup recomputes (`lag_days` + 1), and rollups must outlive raw clicks.
+     * Why the literal retention settings would lose rolled clicks, or null (audit NY M3; the rule is
+     * {@see ClickRetention::problem()}, which the commands apply again to the values in force).
      */
-    public static function retentionProblem(?string $retention, int $lagDays, ?string $rollupRetention): ?string
+    public static function retentionProblem(?string $retention, int|string $lagDays, ?string $rollupRetention): ?string
     {
         // An env placeholder (or the empty value Symfony validates it with) is checked at runtime by the commands.
-        if (($retention !== null && !ConfigNodes::isDuration($retention)) || ($rollupRetention !== null && !ConfigNodes::isDuration($rollupRetention))) {
+        if (is_string($lagDays) || ($retention !== null && !ConfigNodes::isDuration($retention)) || ($rollupRetention !== null && !ConfigNodes::isDuration($rollupRetention))) {
             return null;
         }
-        $raw = $retention === null ? null : self::seconds($retention);
-        if ($raw !== null && $raw < ($lagDays + 1) * 86400) {
-            return 'click_log.retention must keep raw clicks at least click_log.rollup.lag_days + 1 days, or a recomputed day loses its clicks.';
-        }
-        if ($rollupRetention !== null && ($raw === null || self::seconds($rollupRetention) < $raw)) {
-            return 'click_log.rollup.retention must be at least click_log.retention (rollups outlive raw clicks).';
-        }
 
-        return null;
-    }
-
-    /**
-     * Length of an ISO 8601 duration in seconds, from a fixed reference date.
-     */
-    public static function seconds(string $duration): int
-    {
-        $start = new DateTimeImmutable('2000-01-01 00:00:00', new DateTimeZone('UTC'));
-
-        return $start->add(new DateInterval($duration))->getTimestamp() - $start->getTimestamp();
+        return (new ClickRetention($retention))->problem($lagDays, $rollupRetention);
     }
 
     /**
@@ -227,7 +220,7 @@ final class Configuration implements ConfigurationInterface
                         ->scalarNode('cache_pool')->defaultValue('cache.app')->cannotBeEmpty()
                             ->info('Fast shared pool (Redis / APCu); a database or filesystem pool is unsuitable (contract §7.4)')
                         ->end()
-                        ->integerNode('ipv6_prefix')->defaultValue(64)->min(56)->max(64)
+                        ->integerNode('ipv6_prefix')->defaultValue(64)->min(56)->max(ClientIpPrefix::MAX_IPV6_BITS)
                             ->info('IPv6 clients are limited per network of this many bits (IPv4 per address)')
                         ->end()
                         ->append(ConfigNodes::rate('misses', 20, '1 minute'))
@@ -341,15 +334,15 @@ final class Configuration implements ConfigurationInterface
                     ->end()
                 ->end()
                 ->integerNode('ipv4_prefix')->defaultValue(24)->min(16)->max(32)->end()
-                ->integerNode('ipv6_prefix')->defaultValue(48)->min(32)->max(64)->end()
+                ->integerNode('ipv6_prefix')->defaultValue(48)->min(32)->max(ClientIpPrefix::MAX_IPV6_BITS)->end()
                 ->append(ConfigNodes::service('country_resolver', 'ClickCountryResolverInterface service (local lookup only); null = no country'))
                 ->booleanNode('honour_gpc')->defaultTrue()->info('Sec-GPC: 1 → the click is counted, nothing else stored (Q-O10)')->end()
                 ->append(ConfigNodes::duration('retention', 'P90D', 'Raw click rows; null = keep (not recommended)'))
                 ->arrayNode('rollup')
                     ->addDefaultsIfNotSet()
                     ->children()
-                        ->integerNode('lag_days')->defaultValue(2)->min(0)->max(30)->end()
-                        ->integerNode('referrer_top_n')->defaultValue(50)->min(1)->max(500)->end()
+                        ->integerNode('lag_days')->defaultValue(2)->min(0)->max(ClickRetention::MAX_LAG_DAYS)->end()
+                        ->integerNode('referrer_top_n')->defaultValue(50)->min(1)->max(RollupCommand::MAX_REFERRERS)->end()
                         ->append(ConfigNodes::duration('retention', null, 'Daily aggregates (no personal data); null = forever'))
                     ->end()
                 ->end()
@@ -409,9 +402,9 @@ final class Configuration implements ConfigurationInterface
                         ->thenInvalid('Expected a route parameter name such as "uuid", got %s.')
                     ->end()
                 ->end()
-                ->integerNode('page_size')->defaultValue(25)->min(10)->max(100)->end()
-                ->integerNode('stats_default_days')->defaultValue(30)->min(1)->max(366)->end()
-                ->integerNode('csv_max_days')->defaultValue(366)->min(1)->max(366)->end()
+                ->integerNode('page_size')->defaultValue(25)->min(ShortLinkConfig::MIN_PAGE_SIZE)->max(ShortLinkConfig::MAX_PAGE_SIZE)->end()
+                ->integerNode('stats_default_days')->defaultValue(30)->min(1)->max(ShortLinkConfig::MAX_DAYS)->end()
+                ->integerNode('csv_max_days')->defaultValue(ShortLinkConfig::MAX_DAYS)->min(1)->max(ShortLinkConfig::MAX_DAYS)->end()
                 ->scalarNode('layout_template')->defaultNull()
                     ->info('Layout of the UI pages (REQ-UI-003); null = the UiKit admin layout (nowo_ui_kit.layouts.admin)')
                 ->end()

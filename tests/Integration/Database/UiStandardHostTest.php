@@ -6,6 +6,10 @@ namespace Nowo\ShortLinkBundle\Tests\Integration\Database;
 
 use Closure;
 use Nowo\ShortLinkBundle\Domain\Model\TenantKey;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface;
+use Nowo\ShortLinkBundle\Tests\Fixtures\MutableShortLinkConfigProvider;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\Host;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -16,6 +20,8 @@ use Symfony\Component\Security\Core\User\UserProviderInterface;
 
 use function array_replace_recursive;
 use function assert;
+use function explode;
+use function trim;
 
 /**
  * Management UI on the standard host: single tenant `default`, roles through SecurityBundle (`ROLE_SL_VIEW` views,
@@ -25,10 +31,59 @@ final class UiStandardHostTest extends UiTestCase
 {
     private const ADMIN_ROLES = ['ROLE_ADMIN', 'ROLE_SL_VIEW'];
 
+    /** Whether the host application serves the runtime settings with its own provider. */
+    private bool $hostSettings = false;
+
+    /** Whether the UiKit theme prints Cancel before the primary button. */
+    private bool $cancelFirst = false;
+
     protected function setUp(): void
     {
         $this->tenant      = TenantKey::default();
         $this->otherTenant = TenantKey::fromString('other');
+    }
+
+    /**
+     * REQ-RUNTIME-004: a host application aliases the settings port to its own provider; a value changed there applies to
+     * the next request of the same kernel, without a rebuild.
+     */
+    public function testRuntimeSettingsOfTheHostApplicationApplyToTheNextRequest(): void
+    {
+        $this->hostSettings = true;
+        $this->boot(['quota' => ['default_limit' => 1], 'ui' => ['page_size' => 100]]);
+        $settings = $this->container()->get(MutableShortLinkConfigProvider::class);
+        self::assertInstanceOf(MutableShortLinkConfigProvider::class, $settings);
+        $link = $this->create('https://example.com/0');
+        for ($i = 1; $i < 12; ++$i) {
+            $this->create('https://example.com/' . $i);
+        }
+
+        $settings->config = new ShortLinkConfig(new ClickRetention('P90D'), 12, pageSize: 10, statsDefaultDays: 7, csvMaxDays: 3);
+        self::assertCount(10, $this->client->request('GET', self::BASE)->filter('tbody tr'));
+        self::assertCount(1, $this->client->request('GET', self::BASE . '/new')->filter('[data-testid="short-link-quota-full"]'));
+        $this->client->request('GET', self::BASE . '/' . $link->id->value . '/stats');
+        self::assertStringContainsString('From 2026-11-06 to 2026-11-12', $this->html());
+        $csv = self::BASE . '/' . $link->id->value . '/stats.csv?dimension=daily&from=2026-10-01&to=2026-11-12';
+        self::assertCount(3, $this->section(explode("\n", trim($this->csv($csv))), 'day'));
+
+        $settings->config = new ShortLinkConfig(new ClickRetention('P90D'), 13, pageSize: 20, statsDefaultDays: 1, csvMaxDays: 5);
+        self::assertCount(12, $this->client->request('GET', self::BASE)->filter('tbody tr'));
+        self::assertCount(1, $this->client->request('GET', self::BASE . '/new')->filter('form[name="short_link"]'));
+        $this->client->request('GET', self::BASE . '/' . $link->id->value . '/stats');
+        self::assertStringContainsString('From 2026-11-12 to 2026-11-12', $this->html());
+        self::assertCount(5, $this->section(explode("\n", trim($this->csv($csv))), 'day'));
+    }
+
+    public function testTheDialogButtonsFollowTheOrderOfTheTheme(): void
+    {
+        $order = function (): array {
+            $this->boot();
+
+            return $this->client->request('GET', self::BASE . '/new', [], [], self::DIALOG)->filter('[data-nowo-ui-dialog-actions] button')->extract(['type']);
+        };
+        self::assertSame(['submit', 'button'], $order());
+        $this->cancelFirst = true;
+        self::assertSame(['button', 'submit'], $order());
     }
 
     protected function host(): Host
@@ -48,10 +103,18 @@ final class UiStandardHostTest extends UiTestCase
 
     protected function hostConfigure(): Closure
     {
-        $configure = parent::hostConfigure();
+        $configure    = parent::hostConfigure();
+        $hostSettings = $this->hostSettings;
+        $cancelFirst  = $this->cancelFirst;
 
-        return static function (ContainerConfigurator $container, string $url) use ($configure): void {
+        return static function (ContainerConfigurator $container, string $url) use ($configure, $hostSettings, $cancelFirst): void {
             $configure($container, $url);
+            if ($cancelFirst) {
+                $container->extension('nowo_ui_kit', ['theme' => ['form_actions_order' => 'cancel_first']]);
+            }
+            if ($hostSettings) {
+                $container->services()->set(MutableShortLinkConfigProvider::class)->public()->alias(ShortLinkConfigProviderInterface::class, MutableShortLinkConfigProvider::class)->public();
+            }
             $container->extension('security', [
                 'providers' => ['users' => ['memory' => ['users' => [
                     'ui-viewer'  => ['roles' => ['ROLE_SL_VIEW']],

@@ -14,19 +14,20 @@ deptrac:
           value: '^Nowo\\ShortLinkBundle\\Domain\\'
     # Application: use cases, plus the Messenger message RecordShortLinkClick (Infrastructure\Messenger, not re-laid
     # out: hosts route it by class name): a framework-free DTO around Application\Click\ClickPayload that the redirect
-    # controller (UI) dispatches and the handler (Infrastructure) consumes.
+    # controller (UI) dispatches and the handler (Infrastructure) consumes; and the settings port with its values
+    # (Settings, REQ-RUNTIME-004), except the two Instance Settings adapters.
     - name: Application
       collectors:
         - type: classLike
-          value: '^Nowo\\ShortLinkBundle\\(Application\\|Infrastructure\\Messenger\\RecordShortLinkClick$)'
+          value: '^Nowo\\ShortLinkBundle\\(Application\\|Infrastructure\\Messenger\\RecordShortLinkClick$|Settings\\(ClickRetention|ClickRetentionBounds|ConfiguredShortLinkConfigProvider|ShortLinkConfig|ShortLinkConfigProviderInterface|ShortLinkSettings)$)'
     # Infrastructure: DBAL stores, locks, Messenger, rate limiter, id generator, outbound URL guard adapter, console
-    # commands and the short-URL builder.
+    # commands, the short-URL builder and the Instance Settings adapters of the settings port.
     - name: Infrastructure
       collectors:
         - type: bool
           must:
             - type: classLike
-              value: '^Nowo\\ShortLinkBundle\\Infrastructure\\'
+              value: '^Nowo\\ShortLinkBundle\\(Infrastructure\\|Settings\\(ConfiguredValueHelp|InstanceSettingsShortLinkConfigProvider|ShortLinkRuntimeSettingsSection)$)'
           must_not:
             - type: classLike
               value: '^Nowo\\ShortLinkBundle\\Infrastructure\\(Http\\|Security\\|Routing\\(ControllerAttributeRouteLoader|RedirectRouteLoader)$|Messenger\\RecordShortLinkClick$)'
@@ -76,11 +77,11 @@ deptrac:
       collectors:
         - type: classLike
           value: '^Nowo\\(UiKitBundle|FormKitBundle)\\'
-    # Optional / schema packages used by Infrastructure adapters (outbound URL guard, collation helper).
+    # Optional / schema packages used by Infrastructure adapters (outbound URL guard, collation helper, settings store).
     - name: AdaptedPackages
       collectors:
         - type: classLike
-          value: '^Nowo\\(OutboundUrlGuardBundle|MigrationsKitContracts)\\'
+          value: '^Nowo\\(InstanceSettingsBundle|OutboundUrlGuardBundle|MigrationsKitContracts)\\'
   ruleset:
     Domain:
       - Psr

@@ -5,6 +5,9 @@
 - [Full reference](#full-reference)
 - [Validation](#validation)
 - [Environment variables](#environment-variables)
+- [Settings and where they come from](#settings-and-where-they-come-from)
+  - [Settings from the database](#settings-from-the-database)
+  - [All settings](#all-settings)
 - [Messenger click writes](#messenger-click-writes)
 - [Own-host targets (`target.allow_own_host`)](#own-host-targets-targetallow_own_host)
 
@@ -38,7 +41,7 @@ nowo_short_link:
         reserved: []                 # added to the built-in list, case-insensitive, [a-z0-9-]{1,32}
         blocklist: true              # generated codes skip offensive substrings
         max_attempts: 5              # 1..20 collisions, then length + 1
-        quarantine: P365D            # ISO 8601 duration; null = deleted codes stay taken forever
+        quarantine: P365D            # ISO 8601 duration; null = deleted codes stay taken forever, P0D = no quarantine
         custom_code_rate_limit:      # per-person limit on custom-code lookups (audits L7 / NY-S4), in redirect.rate_limit.cache_pool
             enabled: true
             limit: 10                # 1..100000 lookups per tenant + actor (free codes count too: the attempt is taken first)
@@ -98,6 +101,8 @@ nowo_short_link:
         status: null                 # 409 | 503; null = transaction-doctrine's conflict_response, else 409
         retry_after: null            # Retry-After seconds of CONFLICT_001; null = transaction-doctrine's, else 1
         commit_tracking: bundle      # bundle (the bundle's connection only) | off
+    runtime_settings:                # "Settings from the database" below
+        source: config               # config | instance_settings (needs nowo-tech/instance-settings-bundle)
 ```
 
 A host entry for a built-in kind keeps the built-in values of the flags it leaves out (`kinds: {email: {show_in_ui:
@@ -112,9 +117,14 @@ true}}` keeps `allow_custom_code: false` and `counted: false`). A kind is counte
 - `code.reserved`: lowercased, `[a-z0-9-]{1,32}`. The bundle also refuses custom codes starting with `_` or `.` (they
   never match the custom-code pattern).
 - Durations (`code.quarantine`, `click_log.retention`, `click_log.rollup.retention`): ISO 8601 (`P90D`, `P1Y`, `PT12H`)
-  or null.
+  or null, at most 1000 years. The purge checks the three before it deletes anything: when one cannot be used it deletes
+  nothing, says which one, without its value, and exits with 1.
+- `code.quarantine: P0D` means no quarantine: the next purge frees a deleted code, and somebody else can take it. `null`
+  is the opposite, the code stays taken forever.
 - `click_log.retention` must be at least `click_log.rollup.lag_days` + 1 days (the rollup recomputes those days from
-  raw rows), and `click_log.rollup.retention`, when set, at least `click_log.retention`.
+  raw rows), and `click_log.rollup.retention`, when set, at least `click_log.retention`. Literal values are checked when
+  the container is built; `nowo:short-link:purge` and `nowo:short-link:rollup` check the values in force on every run,
+  also that `lag_days` is between 0 and 30.
 - `tenancy.context` needs `access.provider`: the default role-based access grants the same role in every tenant, so a
   multi-tenant host must give an access port that checks the tenant (the container refuses to build otherwise).
 - `REQ-CFG-001` (profiles) does not apply: one instance-wide configuration; per-tenant variation goes through the ports.
@@ -124,10 +134,180 @@ true}}` keeps `allow_custom_code: false` and `counted: false`). A kind is counte
 Keys read at runtime accept an env placeholder (`%env(…)%`, integers as `%env(int:…)%`): `public_base_url`,
 `quota.default_limit`, `code.quarantine`, `click_log.retention`, `click_log.rollup.retention`, the rate-limit
 `interval` and `limit` keys, `ui.tenant_route_parameter`, `ui.page_size` and the other integers, `code.reserved`,
-`target.self_paths`, `target.own_hosts` and `target.denylist.hosts`. Their value is checked when it is read; the
-retention cross-check above only runs on literal values. `redirect.path_prefix`, `ui.path_prefix`,
-`doctrine.table_prefix` and `target.allow_own_host` are used while the container and the routes are compiled and
-refuse an env placeholder.
+`target.self_paths`, `target.own_hosts` and `target.denylist.hosts`. Their value is checked when it is read; a
+duration or a `lag_days` that cannot be applied makes the purge fail without deleting anything. The page size, the days
+of the statistics and of the CSV, `quota.lock_timeout`, `rollup.referrer_top_n` and the IPv6 prefixes are kept within
+the documented maximum (and the first five within the minimum). The settings of the port below are
+resolved one by one, when each is asked for: the purge and the rollup do not need the variables of the pages, nor the
+pages the one of `click_log.retention`. `redirect.path_prefix`, `ui.path_prefix`,
+`doctrine.table_prefix`, `target.allow_own_host` and `runtime_settings.source` are used while the container and the
+routes are compiled and refuse an env placeholder.
+
+## Settings and where they come from
+
+Every setting comes from this configuration (literal values or environment variables). Three of them, the **runtime
+settings**, can also come from the database, so an administrator changes them without a deploy: the ones whose
+"Env-only" column says `no` in [All settings](#all-settings). The bundle reads them through one port,
+`Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface`, every time it needs a value: a change applies to the
+next request, also in a FrankenPHP worker that keeps the kernel booted.
+
+### Settings from the database
+
+With [InstanceSettingsBundle](https://github.com/nowo-tech/InstanceSettingsBundle) (^1.13.1) installed and enabled:
+
+```yaml
+nowo_short_link:
+    runtime_settings:
+        source: instance_settings
+```
+
+The bundle then adds the section `short_link` to the settings page:
+
+| Field | Replaces | Accepts |
+| --- | --- | --- |
+| `click_log_retention` | `click_log.retention` | ISO 8601 duration, at least `click_log.rollup.lag_days` + 1 days and at most `click_log.rollup.retention` |
+| `page_size` | `ui.page_size` | 10..100 |
+| `stats_default_days` | `ui.stats_default_days` | 1..366 |
+
+Limits are not in the section: `quota.default_limit` and `ui.csv_max_days` come from the configuration. The port serves
+them too, so your own provider can decide them (below).
+
+- **An empty field keeps the configured value**, which the form shows under the field. Emptying the retention can
+  therefore shorten it: with `P5Y` stored and `P90D` configured, the next purge deletes everything older than 90 days.
+  "Keep raw clicks" is an empty field *and* `click_log.retention: null`; the database cannot store it over a configured
+  value.
+- **A number out of its bounds** (written to the store without the form) is brought to the nearest bound; a stored value
+  that is not a number counts as empty.
+- **A wrong retention deletes nothing.** That includes a row that exists but holds something else than a text (written
+  without the form, or by a data migration): it is not an empty field. `nowo:short-link:purge` prints the reason,
+  deletes nothing at all and exits with 1; `nowo:short-link:rollup` still rolls the days that were never rolled, and
+  recomputes none.
+- **Each value is read when it is asked for.** The limits come from the configuration, so asking for one never reads the
+  store: creating a link makes no settings query.
+- **When the store cannot be read** the page size and the days of the statistics fall back to the configured value. The
+  retention does not: it is unusable (as above), because the configured one could be shorter than the stored one. A
+  warning names the setting, what happens to it and the exception class, never the message.
+- **Two failures are rethrown** instead: a lock conflict, and any failure while a transaction is open on the connection of
+  the bundle. The transaction may already be lost, and going on would hide the cause behind the next statement
+  ([CONCURRENCY.md](CONCURRENCY.md)).
+- **Environment variables.** The section resolves none when it is registered or asked for its fields, so the cache warm-up
+  and the settings of other sections never need one. When a configured value cannot be resolved or used on the settings
+  page, for example because its variable exists only where the purge runs, the help text appears without the value. A
+  retention is checked against `click_log.rollup.lag_days` and `click_log.rollup.retention`: when one of them is not
+  available or is wrong there, the form says that the retention could not be checked and saves nothing.
+
+To serve the values from somewhere else, alias the port to your own service; `runtime_settings.source` stays `config`:
+
+```php
+use Nowo\ShortLinkBundle\Settings\{ConfiguredShortLinkConfigProvider, ShortLinkConfig, ShortLinkConfigProviderInterface};
+
+final readonly class AppShortLinkConfigProvider implements ShortLinkConfigProviderInterface
+{
+    public function __construct(private ConfiguredShortLinkConfigProvider $configured, private MySettings $settings) {}
+
+    // Called on every use: read the current values here and keep nothing in the service.
+    public function current(): ShortLinkConfig
+    {
+        return $this->configured->current()->with(pageSize: $this->settings->shortLinksPerPage());
+    }
+}
+```
+
+`with()` keeps what you leave out. Every value also takes a closure, called when the value is asked for: use it when
+reading your store costs a query. Two values have their own way to say "no limit": `withoutQuotaLimit()`, and
+`with(clickRetention: new ClickRetention(null))` to keep raw clicks. If you build a `ShortLinkConfig` yourself, the
+retention is a required argument: it is the value that deletes data. When your store holds a retention you cannot use,
+return `ClickRetention::unreadable()`; do not fall back to another one.
+
+```yaml
+services:
+    App\ShortLink\AppShortLinkConfigProvider: ~
+    Nowo\ShortLinkBundle\Settings\ShortLinkConfigProviderInterface: '@App\ShortLink\AppShortLinkConfigProvider'
+```
+
+### All settings
+
+The same list in code: `Nowo\ShortLinkBundle\Settings\ShortLinkSettings::settings()`. "Default" is JSON. "Why" says why a
+setting may come from the database (`display`, `business`) or not: `security` (a security control), `privacy` (what is
+stored about a visitor), `limit` (protects the system), `bound` (another setting is checked against it) and `wiring`
+(which services, routes, templates or tables exist).
+
+| Setting | Type | Default | Secret | Env-only | Why |
+| --- | --- | --- | --- | --- | --- |
+| `click_log.retention` | duration | `"P90D"` | no | no | business: how long the product keeps raw clicks; checked again on every purge, a wrong value deletes nothing |
+| `ui.page_size` | int | `25` | no | no | display: rows per page of the list |
+| `ui.stats_default_days` | int | `30` | no | no | display: range the statistics page opens with |
+| `public_base_url` | string | `null` | no | yes | security: host of the printed links and of the own-origin check |
+| `redirect.path_prefix` | string | `"/s"` | no | yes | wiring: route path, compiled |
+| `redirect.status` | enum | `302` | no | yes | wiring: redirect contract with caches and clients |
+| `redirect.not_found_template` | string | `"@NowoShortLinkBundle/redirect/not_found.html.twig"` | no | yes | wiring: Twig template name |
+| `redirect.rate_limit.enabled` | bool | `true` | no | yes | limit: protects the public redirect |
+| `redirect.rate_limit.cache_pool` | string | `"cache.app"` | no | yes | wiring: service id |
+| `redirect.rate_limit.ipv6_prefix` | int | `64` | no | yes | limit: who shares a rate limit |
+| `redirect.rate_limit.misses.limit` | int | `20` | no | yes | limit: slows down code guessing |
+| `redirect.rate_limit.misses.interval` | string | `"1 minute"` | no | yes | limit: slows down code guessing |
+| `redirect.rate_limit.hits.limit` | int | `120` | no | yes | limit: protects the click log |
+| `redirect.rate_limit.hits.interval` | string | `"1 minute"` | no | yes | limit: protects the click log |
+| `redirect.rate_limit.over_limit_hits` | enum | `"redirect_unlogged"` | no | yes | limit: answer over the hit limit |
+| `code.random_length` | int | `7` | no | yes | security: how hard a code is to guess |
+| `code.allow_custom` | bool | `true` | no | yes | security: whether people may choose codes |
+| `code.reserved` | list | `[]` | no | yes | security: codes nobody may take |
+| `code.blocklist` | bool | `true` | no | yes | security: offensive substrings in generated codes |
+| `code.max_attempts` | int | `5` | no | yes | limit: retries after a collision |
+| `code.quarantine` | duration | `"P365D"` | no | yes | security: keeps a deleted code from being taken over |
+| `code.custom_code_rate_limit.enabled` | bool | `true` | no | yes | limit: slows down code enumeration |
+| `code.custom_code_rate_limit.limit` | int | `10` | no | yes | limit: slows down code enumeration |
+| `code.custom_code_rate_limit.interval` | string | `"1 minute"` | no | yes | limit: slows down code enumeration |
+| `code.custom_code_rate_limit.limiter` | string | `null` | no | yes | wiring: service id |
+| `target.max_length` | int | `2048` | no | yes | limit: size of a stored target |
+| `target.guard` | string | `"auto"` | no | yes | security: which target guard runs |
+| `target.recheck_max_unresolvable_percent` | int | `20` | no | yes | security: when the recheck stops |
+| `target.recheck_min_sample` | int | `20` | no | yes | security: when the recheck stops |
+| `target.save_resolve_dns` | bool | `true` | no | yes | security: DNS check of the target guard |
+| `target.self_paths` | list | `["/s/"]` | no | yes | security: refuses redirect chains |
+| `target.own_hosts` | list | `[]` | no | yes | security: hosts of the self-chain and own-origin checks |
+| `target.allow_own_host` | bool | `false` | no | yes | security: relaxes the target guard; compiled |
+| `target.denylist.hosts` | list | `[]` | no | yes | security: refused targets; use the provider for a list in the database |
+| `target.denylist.provider` | string | `null` | no | yes | wiring: service id |
+| `click_log.enabled` | bool | `true` | no | yes | privacy: whether visits are recorded |
+| `click_log.write` | enum | `"terminate"` | no | yes | wiring: which services write the clicks |
+| `click_log.store.ip_prefix` | bool | `true` | no | yes | privacy: data stored about a visitor |
+| `click_log.store.user_agent_family` | bool | `true` | no | yes | privacy: data stored about a visitor |
+| `click_log.store.referrer_host` | bool | `true` | no | yes | privacy: data stored about a visitor |
+| `click_log.store.country` | bool | `true` | no | yes | privacy: data stored about a visitor |
+| `click_log.ipv4_prefix` | int | `24` | no | yes | privacy: how much of an address is stored |
+| `click_log.ipv6_prefix` | int | `48` | no | yes | privacy: how much of an address is stored |
+| `click_log.country_resolver` | string | `null` | no | yes | wiring: service id |
+| `click_log.honour_gpc` | bool | `true` | no | yes | privacy: respects the browser signal |
+| `click_log.rollup.lag_days` | int | `2` | no | yes | bound: lower bound of `click_log.retention` |
+| `click_log.rollup.referrer_top_n` | int | `50` | no | yes | limit: size of the daily table |
+| `click_log.rollup.retention` | duration | `null` | no | yes | bound: upper bound of `click_log.retention` |
+| `tenancy.context` | string | `null` | no | yes | wiring: service id |
+| `access.provider` | string | `null` | no | yes | wiring: service id |
+| `access.view_role` | string | `"ROLE_ADMIN"` | no | yes | security: who may see the pages |
+| `access.manage_role` | string | `"ROLE_ADMIN"` | no | yes | security: who may change links |
+| `access.enforce_in_manager` | bool | `true` | no | yes | security: access check of the PHP API |
+| `quota.provider` | string | `null` | no | yes | wiring: service id; a provider replaces `quota.default_limit` |
+| `quota.default_limit` | int | `null` | no | yes | limit: how many links a tenant can have; unlimited when null |
+| `quota.counted_kinds` | list | `["manual"]` | no | yes | wiring: validated against `kinds` at build |
+| `quota.lock_timeout` | int | `10` | no | yes | limit: database lock timeout |
+| `kinds.*.allow_custom_code` | bool | `true` | no | yes | security: whether people may choose codes |
+| `kinds.*.show_in_ui` | bool | `true` | no | yes | security: whether the pages reach links of the kind |
+| `kinds.*.counted` | bool | `true` | no | yes | wiring: validated with `quota.counted_kinds` |
+| `ui.enabled` | bool | `false` | no | yes | wiring: registers the pages and their routes |
+| `ui.path_prefix` | string | `"/short-links"` | no | yes | wiring: route path, compiled |
+| `ui.tenant_route_parameter` | string | `null` | no | yes | wiring: route parameter name |
+| `ui.layout_template` | string | `null` | no | yes | wiring: Twig template name |
+| `ui.csv_max_days` | int | `366` | no | yes | limit: size of an export; never more than 366 |
+| `doctrine.entity_manager` | string | `null` | no | yes | wiring: needed to reach the database |
+| `doctrine.connection` | string | `null` | no | yes | wiring: needed to reach the database |
+| `doctrine.table_prefix` | string | `""` | no | yes | wiring: table names |
+| `doctrine.mapping` | enum | `"xml"` | no | yes | wiring: mapping driver |
+| `doctrine.close_open_transaction_at_boundary` | bool | `false` | no | yes | wiring: connection handling in worker mode |
+| `conflict_response.status` | int | `null` | no | yes | wiring: answer to clients that retry |
+| `conflict_response.retry_after` | int | `null` | no | yes | limit: wait before a retry |
+| `conflict_response.commit_tracking` | enum | `"bundle"` | no | yes | wiring: registers a DBAL middleware |
+| `runtime_settings.source` | enum | `"config"` | no | yes | wiring: chooses the settings provider |
 
 ## Own-host targets (`target.allow_own_host`)
 

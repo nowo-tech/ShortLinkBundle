@@ -12,9 +12,9 @@ links (e-mail sends) and a UiKit + FormKit management UI.**
 interfaces and value objects with no Symfony, Doctrine or HTTP types, the bundle-owned tables are mapped in XML (with an
 attribute twin) and referenced by id, and the bundle never flushes your EntityManager.
 
-> 🚧 **Status: built slice by slice** from its design contract ([docs/CONTRACT.md](docs/CONTRACT.md), v1.0 for spec 230
-> Block A): S1 (domain + persistence) and S2 (redirect + click log) are in review; statistics and the UI follow
-> ([docs/ROADMAP.md](docs/ROADMAP.md)). First tag: 0.1.0, after its security audit.
+> ✅ **Status: stable since 1.0.0.** Every slice of the design contract ([docs/CONTRACT.md](docs/CONTRACT.md)) is released:
+> PHP API, redirect with its click log, statistics and retention, management UI. Releases follow semantic versioning
+> ([docs/CHANGELOG.md](docs/CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md)).
 
 > 📋 **Compatible with Symfony 7.4, 8.0 and 8.1** · PHP 8.2+ (Symfony 8.x requires PHP 8.4+)
 
@@ -24,7 +24,7 @@ This bundle is **FrankenPHP worker mode friendly**.
 
 ## Features
 
-Slices S1–S4 (contract v1.0): the PHP API, the redirect, statistics and the management UI; 1.0.0 after the audit.
+The PHP API, the redirect, statistics and the management UI:
 
 - **FrankenPHP worker mode, kernel kept alive and not reset**: readonly services, no memo of codes, links, tenants or
   IPs; a worker test (one kernel, thousands of requests over two tenants, flat memory)
@@ -41,7 +41,10 @@ Slices S1–S4 (contract v1.0): the PHP API, the redirect, statistics and the ma
   (exact with `symfony/lock`), denylist and country.
 - **Generated links**: `createMany()` for e-mail sends (kind `email`, send ref + label + position, deduplicated), clicks
   per send through `bySource()`, GDPR export / erasure per send, tenant and actor.
-- **UI** on UiKit + FormKit: list, create / edit, disable / enable / delete, stats with a chart and breakdowns, CSV.
+- **UI** on UiKit + FormKit: list, create / edit in a dialog (or its page without JavaScript), disable / enable / delete,
+  stats with a chart and breakdowns, CSV.
+- **Settings** from the configuration or, opt-in, from the database (click retention, page size, statistics
+  range), read on every use ([docs/CONFIGURATION.md](docs/CONFIGURATION.md#settings-and-where-they-come-from)).
 
 ## Installation
 

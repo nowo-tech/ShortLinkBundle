@@ -25,10 +25,14 @@ use Nowo\ShortLinkBundle\Domain\Model\UpdateShortLink;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkManagerInterface;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkStatsReaderInterface;
 use Nowo\ShortLinkBundle\Presentation\Controller\ShortLinkUiController;
+use Nowo\ShortLinkBundle\Settings\ClickRetention;
+use Nowo\ShortLinkBundle\Settings\ConfiguredShortLinkConfigProvider;
+use Nowo\ShortLinkBundle\Settings\ShortLinkConfig;
 use Nowo\ShortLinkBundle\Tests\Fixtures\Ddd\TestAccess;
 use Nowo\ShortLinkBundle\Tests\Fixtures\Ddd\TestTenantContext;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\Host;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\KernelTestCase;
+use Nowo\UiKitBundle\Dialog\RemoteDialogResponder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Form\FormFactoryInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -45,6 +49,7 @@ use Throwable;
 use Twig\Environment;
 
 use function assert;
+use function substr_count;
 
 /**
  * Controller answers to manager failures the access check before them does not foresee (an access port that changes
@@ -120,7 +125,17 @@ final class UiControllerFailuresTest extends KernelTestCase
         $edit                    = fn (): Response => $controller->edit($this->request('POST', ['short_link' => ['target' => 'https://example.com', '_token' => $this->token('nowo_short_link_form')]]), self::ID);
 
         $this->failWith(new QuotaExceededException(5));
-        self::assertStringContainsString('The short-link limit of your plan is reached.', (string) $create()->getContent());
+        $response = $create();
+        self::assertSame(409, $response->getStatusCode(), 'a plan filled by a concurrent request is a domain conflict');
+        self::assertFalse($response->headers->has('X-Conflict-Code'), 'not a lock conflict: repeating the request does not help');
+        self::assertStringContainsString('The short-link limit of your plan is reached.', (string) $response->getContent());
+        self::assertSame(1, substr_count((string) $response->getContent(), 'The short-link limit of your plan is reached.'), 'the error is printed once');
+        $dialog = $this->request('POST', ['short_link' => ['target' => 'https://example.com', '_token' => $this->token('nowo_short_link_form')]]);
+        $dialog->headers->set('X-Nowo-Dialog', '1');
+        $response = $controller->create($dialog);
+        self::assertSame(422, $response->getStatusCode(), 'the dialog shows 200 and 422 answers only');
+        self::assertStringContainsString('data-testid="short-link-form-errors"', (string) $response->getContent());
+        self::assertStringContainsString('aria-describedby="short_link_root_errors"', (string) $response->getContent());
         $this->failWith(new InvalidShortLinkArgumentException('x'));
         $response = $create();
         self::assertSame(422, $response->getStatusCode());
@@ -159,10 +174,11 @@ final class UiControllerFailuresTest extends KernelTestCase
         $translator = $get('translator');
         $tenants    = $get(TestTenantContext::class);
         $access     = $get(TestAccess::class);
+        $dialogs    = $get(RemoteDialogResponder::class);
         assert($stats instanceof ShortLinkStatsReaderInterface && $quota instanceof QuotaReader && $forms instanceof FormFactoryInterface && $twig instanceof Environment);
-        assert($router instanceof UrlGeneratorInterface && $translator instanceof TranslatorInterface && $tenants instanceof TestTenantContext && $access instanceof TestAccess);
+        assert($router instanceof UrlGeneratorInterface && $translator instanceof TranslatorInterface && $tenants instanceof TestTenantContext && $access instanceof TestAccess && $dialogs instanceof RemoteDialogResponder);
 
-        return new ShortLinkUiController($this->manager, $stats, $tenants, $access, $quota, $forms, $twig, $router, $translator, true, 'workspace');
+        return new ShortLinkUiController($this->manager, $stats, $tenants, $access, $quota, $forms, $twig, $router, $translator, $dialogs, new ConfiguredShortLinkConfigProvider(new ShortLinkConfig(new ClickRetention('P90D'))), true, 'workspace');
     }
 
     /**

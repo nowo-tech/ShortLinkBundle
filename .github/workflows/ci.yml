@@ -339,8 +339,9 @@ jobs:
         timeout-minutes: 15
         run: vendor/bin/phpunit --no-coverage --testsuite Database
 
-  # Dependency floor: the code must work with the LOWEST nowo-tech/transaction-* versions composer.json allows (a host
-  # can run `composer update nowo-tech/short-link-bundle` without updating them), and the demo lock must install
+  # Dependency floor: the code must work with the LOWEST nowo-tech/transaction-* and instance-settings-bundle versions
+  # composer.json allows (a host can run `composer update nowo-tech/short-link-bundle` without updating them; the
+  # settings floor is also the `conflict` with older versions), and the demo lock must install
   # what the bundle requires (the demo installs from its lock, so a requirement added later is never installed and
   # Demo smoke fails with "class not found").
   deps-floor:
@@ -366,10 +367,11 @@ jobs:
           composer config platform.php 8.4.1
           composer update --prefer-dist --no-progress --no-interaction
 
-      - name: Downgrade nowo-tech/transaction-* to the lowest allowed versions
+      - name: Downgrade nowo-tech/transaction-* and instance-settings-bundle to the lowest allowed versions
         run: |
-          composer update 'nowo-tech/transaction-*' --prefer-lowest --prefer-dist --no-progress --no-interaction
+          composer update 'nowo-tech/transaction-*' nowo-tech/instance-settings-bundle --prefer-lowest --prefer-dist --no-progress --no-interaction
           composer show 'nowo-tech/transaction-*'
+          composer show nowo-tech/instance-settings-bundle | grep -E '^versions : \* v1\.13\.1$'
 
       - name: PHPStan at the floor
         run: composer phpstan

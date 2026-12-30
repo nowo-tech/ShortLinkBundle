@@ -64,6 +64,10 @@ A lock conflict, deadlock, lock wait timeout or serialization failure (MySQL 121
   `TransientStorageFailure` to its caller, which decides (a Messenger handler that calls the manager can be retried:
   nothing was committed).
 
+**Domain conflicts are not lock conflicts.** In the UI, a custom code that is not available and a full plan answer 409
+on the page (422 in the dialog, whose script shows only 200 and 422 answers) with the form and its error, and without
+`X-Conflict-Code` or `Retry-After`: the same request would fail again until the person changes it.
+
 ## Host options
 
 ```yaml
@@ -163,6 +167,8 @@ connection.
   handle their own retries.
 - **Quota port under the lock.** `ShortLinkQuotaInterface::limitFor()` runs while the tenant's database lock is held.
   A host implementation must answer fast (memory, cache, one local query), never with HTTP or other slow I/O: every
-  counted create of the tenant waits for it and gives up after `quota.lock_timeout`.
+  counted create of the tenant waits for it and gives up after `quota.lock_timeout`. The built-in quota
+  answers from the configuration and makes no query, also with `runtime_settings.source: instance_settings`. If you serve
+  the limit with your own `ShortLinkConfigProviderInterface`, the same rule applies to it.
 - **`symfony/lock` store.** The default `flock` store serialises one host only; the database lock is what makes the plan
   limit exact across servers.

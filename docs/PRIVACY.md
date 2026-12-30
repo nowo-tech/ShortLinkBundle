@@ -18,7 +18,9 @@
 ## Retention
 
 - Raw clicks: `click_log.retention` (default `P90D`), deleted by `nowo:short-link:purge` once their day is rolled. It
-  must be at least `click_log.rollup.lag_days` + 1 days.
+  must be at least `click_log.rollup.lag_days` + 1 days. When it comes from the database
+  ([CONFIGURATION.md](CONFIGURATION.md#settings-from-the-database)) and cannot be applied or read, the command deletes
+  nothing and fails: watch its exit code, or clicks stay longer than intended.
 - Rollups: `click_log.rollup.retention` (default: kept). It must be at least `click_log.retention`.
 - Tombstones: `code.quarantine` (default `P365D`); purging a tombstone also deletes its remaining clicks and rollups.
 

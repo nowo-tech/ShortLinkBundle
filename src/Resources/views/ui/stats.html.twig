@@ -2,12 +2,13 @@
   Statistics of one link (contract §11, REQ-UI-003): UiKit show scaffold. Variables: page (Nowo\UiKitBundle\View\ShowPage:
   header with the range, CSV export and edit actions; key figures people / machine clicks; the link details section),
   link (ShortLinkView), range_form (GET from / to), presets ([{days, href, active}]), chart (Presentation\View\DailyChart),
-  daily_table and breakdowns (Nowo\UiKitBundle\View\Table: referrer, country, ua).
+  daily_table and breakdowns (Nowo\UiKitBundle\View\Table: referrer, country, ua), form_dialog (id of the edit dialog,
+  null without Manage).
 
   nowo_ui_show_after renders, each in its own block: nowo_short_link_stats_range (presets + custom range form),
   nowo_short_link_stats_chart (server-side SVG bars, no script or inline style; people at the bottom, machine traffic
   above) followed by nowo_short_link_stats_daily (the same numbers as a table: the accessible fallback, always printed)
-  and nowo_short_link_stats_breakdowns. Referrer hosts and every other value are printed escaped; the target is a link
+  and nowo_short_link_stats_breakdowns, then the shell of the edit dialog (nowo_short_link_form_dialog). Referrer hosts and every other value are printed escaped; the target is a link
   only when it is http(s), with rel="noopener noreferrer nofollow".
 #}
 {% extends '@NowoUiKit/page/show.html.twig' %}
@@ -123,5 +124,8 @@
                 </div>
             </section>
         {% endfor %}
+    {% endblock %}
+    {% block nowo_short_link_form_dialog %}
+        {% if form_dialog|default(null) %}{{ include('@NowoShortLinkBundle/ui/_form_dialog.html.twig', {id: form_dialog, bundle: _b}, false) }}{% endif %}
     {% endblock %}
 {% endblock %}

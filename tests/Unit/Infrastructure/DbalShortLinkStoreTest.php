@@ -33,6 +33,7 @@ use Nowo\ShortLinkBundle\Infrastructure\Persistence\DbalShortLinkStore;
 use Nowo\ShortLinkBundle\Tests\Fixtures\MemoryLogger;
 use Nowo\ShortLinkBundle\Tests\Fixtures\NestingState;
 use Nowo\TransactionContract\TransientStorageFailure;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -278,6 +279,27 @@ final class DbalShortLinkStoreTest extends TestCase
         self::assertIsString($sql[0][1][0]);
         self::assertMatchesRegularExpression('/^nowo_short_link_q_[0-9a-f]{40}$/', $sql[0][1][0]);
         self::assertSame(DbalShortLinkStore::TENANT_LOCK_TIMEOUT, $sql[0][1][1]);
+    }
+
+    /**
+     * MySQL waits without end for a negative timeout.
+     */
+    #[TestWith([-1, 1])]
+    #[TestWith([0, 1])]
+    #[TestWith([5000, 300])]
+    public function testTheTenantLockTimeoutStaysInItsBounds(int $configured, int $used): void
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection->method('getDatabasePlatform')->willReturn(new MySQL80Platform());
+        $timeouts = [];
+        $connection->method('fetchOne')->willReturnCallback(static function (string $query, array $params) use (&$timeouts): string {
+            $timeouts[] = $params[1] ?? null;
+
+            return '1';
+        });
+        (new DbalShortLinkStore($this->registry($connection), new AfterCommitQueue(), null, '', null, $configured))->transactional(static fn (): string => 'ok', null, TenantKey::default());
+
+        self::assertSame([$used, null], $timeouts);
     }
 
     public function testMySqlTenantLockNotObtainedInTimeIsATransientFailureAndNothingRuns(): void

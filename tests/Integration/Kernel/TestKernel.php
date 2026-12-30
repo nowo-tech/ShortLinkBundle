@@ -6,7 +6,9 @@ namespace Nowo\ShortLinkBundle\Tests\Integration\Kernel;
 
 use Closure;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
+use Nowo\DoctrineEncryptBundle\NowoDoctrineEncryptBundle;
 use Nowo\FormKitBundle\NowoFormKitBundle;
+use Nowo\InstanceSettingsBundle\NowoInstanceSettingsBundle;
 use Nowo\ShortLinkBundle\NowoShortLinkBundle;
 use Nowo\ShortLinkBundle\Tests\Fixtures\EchoController;
 use Nowo\UiKitBundle\NowoUiKitBundle;
@@ -41,6 +43,7 @@ final class TestKernel extends Kernel
      * @param bool $routingControllersOnly REQ-SF-004 rule 7: the routing is only Symfony's default `routing.controllers`
      *                                     import (no bundle route import)
      * @param string|null $projectDir host project directory (templates/bundles overrides); null = the bundle checkout
+     * @param bool $instanceSettings registers InstanceSettingsBundle and its settings page (REQ-RUNTIME-004)
      */
     public function __construct(
         private readonly string $id,
@@ -51,6 +54,7 @@ final class TestKernel extends Kernel
         private readonly bool $ui = false,
         private readonly bool $routingControllersOnly = false,
         private readonly ?string $projectDir = null,
+        private readonly bool $instanceSettings = false,
     ) {
         parent::__construct('test', false);
     }
@@ -81,6 +85,10 @@ final class TestKernel extends Kernel
             yield new TwigExtraBundle();
             yield new NowoUiKitBundle();
             yield new NowoFormKitBundle();
+        }
+        if ($this->instanceSettings) {
+            yield new NowoDoctrineEncryptBundle();
+            yield new NowoInstanceSettingsBundle();
         }
         yield new NowoShortLinkBundle();
     }
@@ -126,6 +134,14 @@ final class TestKernel extends Kernel
                 'assets'          => ['enabled' => true],
             ]);
         }
+        if ($this->instanceSettings) {
+            $container->extension('nowo_doctrine_encrypt', [
+                'default_profile'      => 'default',
+                'secret_permissions'   => ['enabled' => false],
+                'generate_missing_key' => true,
+                'profiles'             => ['default' => ['encryptor_class' => 'Halite', 'secret_directory_path' => self::baseDir() . '/' . $this->id . '/keys']],
+            ]);
+        }
         $url = $this->databaseUrl ?? self::defaultDatabaseUrl();
         if ($this->configure instanceof Closure) {
             ($this->configure)($container, $url);
@@ -153,5 +169,8 @@ final class TestKernel extends Kernel
         $routes->add('echo', '/echo')->controller(EchoController::class)->methods(['GET']);
         $routes->import(dirname(__DIR__, 3) . '/src/Resources/config/routes/redirect.php');
         $routes->import(dirname(__DIR__, 3) . '/src/Resources/config/routes/ui.php')->prefix('/t/{workspace}');
+        if ($this->instanceSettings) {
+            $routes->import('.', 'nowo_instance_settings');
+        }
     }
 }

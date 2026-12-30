@@ -64,6 +64,7 @@ final class ConfigurationTest extends TestCase
         self::assertSame(['enabled' => false, 'path_prefix' => '/short-links', 'tenant_route_parameter' => null, 'page_size' => 25, 'stats_default_days' => 30, 'csv_max_days' => 366, 'layout_template' => null], $config['ui']);
         self::assertSame(['entity_manager' => null, 'connection' => null, 'table_prefix' => '', 'mapping' => 'xml', 'close_open_transaction_at_boundary' => false], $config['doctrine']);
         self::assertSame(['status' => null, 'retry_after' => null, 'commit_tracking' => 'bundle'], $config['conflict_response']);
+        self::assertSame(['source' => 'config'], $config['runtime_settings']);
     }
 
     public function testTheConflictAnswerCanBe503(): void
@@ -110,6 +111,9 @@ final class ConfigurationTest extends TestCase
      */
     public static function invalidConfigurations(): iterable
     {
+        yield 'unknown settings source' => [['runtime_settings' => ['source' => 'redis']], 'runtime_settings.source'];
+        yield 'quarantine over 1000 years' => [['code' => ['quarantine' => 'P1100Y']], 'code.quarantine'];
+        yield 'retention over 1000 years' => [['click_log' => ['retention' => 'P1100Y']], 'click_log.retention'];
         yield 'base url without scheme' => [['public_base_url' => 'beacon.example'], 'public_base_url'];
         yield 'base url ftp' => [['public_base_url' => 'ftp://beacon.example'], 'public_base_url'];
         yield 'base url with query' => [['public_base_url' => 'https://beacon.example/?a=1'], 'public_base_url'];

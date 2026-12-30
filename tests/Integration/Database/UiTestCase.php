@@ -20,6 +20,7 @@ use Nowo\ShortLinkBundle\Domain\Model\TenantKey;
 use Nowo\ShortLinkBundle\Domain\Service\ShortLinkManagerInterface;
 use Nowo\ShortLinkBundle\Infrastructure\Doctrine\ClickTablesSchemaListener;
 use Nowo\ShortLinkBundle\Tests\Fixtures\ConcurrencyProbe;
+use Nowo\ShortLinkBundle\Tests\Fixtures\QueryCount;
 use Nowo\ShortLinkBundle\Tests\Fixtures\QueryCounter;
 use Nowo\ShortLinkBundle\Tests\Fixtures\RecordingListener;
 use Nowo\ShortLinkBundle\Tests\Integration\Kernel\Host;
@@ -37,6 +38,7 @@ use function assert;
 use function explode;
 use function is_numeric;
 use function preg_match;
+use function rtrim;
 use function str_contains;
 use function str_repeat;
 use function str_starts_with;
@@ -53,6 +55,9 @@ abstract class UiTestCase extends KernelTestCase
 {
     /** Host route parameter of the UI import in the test kernel (`/t/{workspace}/short-links`). */
     protected const BASE = '/t/acme/short-links';
+
+    /** Server variables of a request sent by UiKit's remote form dialog. */
+    protected const DIALOG = ['HTTP_X_NOWO_DIALOG' => '1'];
 
     protected TestKernel $kernel;
 
@@ -88,7 +93,7 @@ abstract class UiTestCase extends KernelTestCase
             TestKernel::defaultDatabaseUrl(),
             static function (ContainerConfigurator $container, string $url) use ($configure): void {
                 $configure($container, $url);
-                $container->services()->set(QueryCounter::class)->public()->tag('doctrine.middleware');
+                $container->services()->set(QueryCount::class)->public()->set(QueryCounter::class)->args([service(QueryCount::class)])->tag('doctrine.middleware');
                 $container->services()->set(ConcurrencyProbe::class)
                     ->args([service('doctrine'), '%nowo_short_link.entity_manager%', '%nowo_short_link.table_prefix%' . ClickTablesSchemaListener::CLICK_TABLE])
                     ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => ConcurrencyProbe::REQUEST_PRIORITY])
@@ -128,6 +133,7 @@ abstract class UiTestCase extends KernelTestCase
         self::assertStringContainsString(self::BASE . '/new', $html);
         self::assertSame('1', trim($crawler->filter('td[data-label="Clicks (30 d)"]')->text()));
         self::assertStringContainsString('machine traffic: 1', $html);
+        self::assertCount(0, $crawler->filter('form[name="short_link"]'), 'the list never carries the create / edit form');
         self::assertCount(1, $crawler->filter('[data-testid="short-link-state-' . $link->code->value . '"]'));
     }
 
@@ -141,12 +147,13 @@ abstract class UiTestCase extends KernelTestCase
         $disabled = $this->create('https://disabled.example/x', 'Paused');
         $this->manager()->disable($this->tenant, $disabled->id);
 
-        $counter = $this->container()->get(QueryCounter::class);
-        assert($counter instanceof QueryCounter);
-        $counter->count = 0;
-        $crawler        = $this->client->request('GET', self::BASE);
+        $queries = $this->container()->get(QueryCount::class);
+        assert($queries instanceof QueryCount);
+        $queries->statements = 0;
+        $crawler             = $this->client->request('GET', self::BASE);
         self::assertSame(200, $this->httpStatus());
-        self::assertLessThanOrEqual(4, $counter->count, 'list page query budget (REQ-PERF-001)');
+        self::assertGreaterThan(0, $queries->statements, 'the counter counts');
+        self::assertLessThanOrEqual(4, $queries->statements, 'list page query budget (REQ-PERF-001)');
         self::assertCount(10, $crawler->filter('tbody tr'));
         $next = $crawler->filter('[data-testid="short-link-next"]');
         self::assertCount(1, $next);
@@ -201,8 +208,8 @@ abstract class UiTestCase extends KernelTestCase
         $token = $this->token($this->client->request('GET', self::BASE . '/new'), 'short_link[_token]');
         $cases = [
             'bad code'      => [['target' => 'https://example.com', 'customCode' => '-bad--'], 'Use 3 to 32 lowercase letters'],
-            'taken code'    => [['target' => 'https://example.com', 'customCode' => 'Taken-Code'], 'This code is not available.'],
-            'reserved code' => [['target' => 'https://example.com', 'customCode' => 'admin'], 'This code is not available.'],
+            'taken code'    => [['target' => 'https://example.com', 'customCode' => 'Taken-Code'], 'This code is not available.', 409],
+            'reserved code' => [['target' => 'https://example.com', 'customCode' => 'admin'], 'This code is not available.', 409],
             'empty target'  => [['target' => '  '], 'Enter the address the short link leads to.'],
             'bad scheme'    => [['target' => 'javascript:alert(1)'], 'The target must be an absolute http or https URL.'],
             'denylisted'    => [['target' => 'https://x.bad.example/'], 'This target is not allowed.'],
@@ -210,9 +217,10 @@ abstract class UiTestCase extends KernelTestCase
             'long title'    => [['target' => 'https://example.com', 'title' => str_repeat('t', 256)], 'A title has at most 255 characters.'],
             'past expiry'   => [['target' => 'https://example.com', 'expiresAt' => '2020-01-01T10:00'], 'The expiry must be in the future.'],
         ];
-        foreach ($cases as $name => [$fields, $message]) {
+        foreach ($cases as $name => $case) {
+            [$fields, $message] = $case;
             $this->client->request('POST', self::BASE . '/new', ['short_link' => $fields + ['_token' => $token]]);
-            self::assertSame(422, $this->httpStatus(), $name);
+            self::assertSame($case[2] ?? 422, $this->httpStatus(), $name);
             self::assertStringContainsString($message, $this->html(), $name);
         }
         self::assertSame(1, $this->linkCount(), 'nothing was created');
@@ -287,7 +295,141 @@ abstract class UiTestCase extends KernelTestCase
         self::assertCount(1, $crawler->filter('[data-testid="short-link-quota-full"]'));
         self::assertCount(1, $crawler->filter('button[disabled]'));
         $this->client->request('POST', self::BASE . '/new', ['short_link' => ['target' => 'https://example.com/3']]);
+        self::assertSame(409, $this->httpStatus(), 'the plan is full: a domain conflict');
         self::assertSame(2, $this->linkCount());
+
+        $crawler = $this->client->request('GET', self::BASE . '/new', [], [], self::DIALOG);
+        self::assertSame(200, $this->httpStatus());
+        self::assertCount(0, $crawler->filter('form'));
+        self::assertCount(1, $crawler->filter('[data-testid="short-link-quota-full"]'));
+        self::assertCount(1, $crawler->filter('[data-nowo-ui-dialog-actions] button[data-nowo-ui-dialog-close]'), 'the dialog can be closed');
+        $this->client->request('POST', self::BASE . '/new', ['short_link' => ['target' => 'https://example.com/3']], [], self::DIALOG);
+        self::assertSame(422, $this->httpStatus());
+        self::assertStringContainsString('data-testid="short-link-quota-full"', $this->html());
+        self::assertSame(2, $this->linkCount());
+    }
+
+    /**
+     * REQ-UI-001 modals rule 8: the create and edit links are plain links that UiKit's script opens in one dialog; the
+     * dialog is empty until then.
+     */
+    public function testTheCreateAndEditLinksOpenTheFormDialog(): void
+    {
+        $this->boot();
+        $crawler = $this->client->request('GET', self::BASE);
+        self::assertCount(1, $crawler->filter('a[data-testid="short-link-create-first"][data-nowo-ui-dialog-form]'), 'empty state');
+
+        $link    = $this->create('https://example.com', 'Dialog');
+        $code    = $link->code->value;
+        $edit    = self::BASE . '/' . $link->id->value . '/edit';
+        $crawler = $this->client->request('GET', self::BASE);
+        $this->assertOpener($crawler, 'short-link-create', self::BASE . '/new', 'New short link');
+        $this->assertOpener($crawler, 'short-link-edit-' . $code, $edit, 'Edit ' . $code);
+        self::assertCount(1, $crawler->filter('dialog#short-link-form-dialog[data-nowo-ui-remote-form]'));
+        self::assertCount(0, $crawler->filter('form[name="short_link"]'), 'the list never carries the form');
+
+        $crawler = $this->client->request('GET', self::BASE . '/' . $link->id->value . '/stats');
+        $this->assertOpener($crawler, 'short-link-edit-' . $code, $edit, 'Edit ' . $code);
+        self::assertCount(1, $crawler->filter('dialog#short-link-form-dialog[data-nowo-ui-remote-form]'));
+        self::assertCount(0, $crawler->filter('form[name="short_link"]'));
+    }
+
+    public function testCreatingInTheDialogAnswersTheFormAloneThenTheRedirectHeader(): void
+    {
+        $this->boot();
+        $this->create('https://example.com', null, null, 'taken-code');
+        $crawler = $this->client->request('GET', self::BASE . '/new', [], [], self::DIALOG);
+        self::assertSame(200, $this->httpStatus());
+        self::assertContains('X-Nowo-Dialog', $this->client->getResponse()->getVary(), 'a cache keeps the page and the fragment apart');
+        self::assertStringNotContainsString('<html', $this->html());
+        self::assertStringNotContainsString('<h1', $this->html(), 'the dialog has its own title');
+        $form = $crawler->filter('form[name="short_link"]');
+        self::assertCount(1, $form);
+        self::assertNull($form->attr('action'), 'the script posts to the URL it loaded');
+        self::assertCount(1, $form->filter('[data-nowo-ui-dialog-actions] button[type="submit"]'));
+        self::assertCount(1, $form->filter('[data-nowo-ui-dialog-actions] button[data-nowo-ui-dialog-close]'));
+        $token = $this->token($crawler, 'short_link[_token]');
+
+        $refused = [
+            'field error'  => [['target' => 'ftp://example.com', '_token' => $token], 'The target must be an absolute http or https URL.'],
+            'taken code'   => [['target' => 'https://example.com', 'customCode' => 'taken-code', '_token' => $token], 'This code is not available.'],
+            'forged token' => [['target' => 'https://example.com', '_token' => 'forged'], 'data-testid="short-link-form-errors"'],
+        ];
+        foreach ($refused as $name => [$fields, $message]) {
+            $crawler = $this->client->request('POST', self::BASE . '/new', ['short_link' => $fields], [], self::DIALOG);
+            self::assertSame(422, $this->httpStatus(), $name);
+            self::assertStringNotContainsString('<html', $this->html(), $name);
+            self::assertStringContainsString($message, $this->html(), $name);
+            self::assertSame($fields['target'], $crawler->filter('input[name="short_link[target]"]')->attr('value'), 'what was typed stays');
+        }
+        self::assertSame(1, $this->linkCount(), 'nothing was created');
+
+        $this->client->request('POST', self::BASE . '/new', ['short_link' => ['target' => 'https://example.com/new', 'customCode' => 'from-dialog', '_token' => $token]], [], self::DIALOG);
+        self::assertSame(204, $this->httpStatus());
+        self::assertSame(self::BASE, $this->client->getResponse()->headers->get('X-Nowo-Redirect'));
+        self::assertFalse($this->client->getResponse()->headers->has('Location'));
+        self::assertSame(2, $this->linkCount());
+        $this->client->request('GET', self::BASE);
+        self::assertStringContainsString('Short link from-dialog created.', $this->html(), 'the flash waits for the list');
+    }
+
+    public function testEditingInTheDialog(): void
+    {
+        $this->boot();
+        $link    = $this->create('https://example.com/old', 'Old');
+        $url     = self::BASE . '/' . $link->id->value . '/edit';
+        $crawler = $this->client->request('GET', $url, [], [], self::DIALOG);
+        self::assertSame(200, $this->httpStatus());
+        self::assertStringNotContainsString('<html', $this->html());
+        self::assertSame('https://example.com/old', $crawler->filter('input[name="short_link[target]"]')->attr('value'));
+        $token = $this->token($crawler, 'short_link[_token]');
+
+        $this->client->request('POST', $url, ['short_link' => ['target' => '', '_token' => $token]], [], self::DIALOG);
+        self::assertSame(422, $this->httpStatus());
+        self::assertStringContainsString('Enter the address the short link leads to.', $this->html());
+        $this->client->request('POST', $url, ['short_link' => ['target' => 'https://example.com/new', 'title' => 'New', '_token' => $token]], [], self::DIALOG);
+        self::assertSame(204, $this->httpStatus());
+        self::assertSame(self::BASE, $this->client->getResponse()->headers->get('X-Nowo-Redirect'));
+        self::assertSame('https://example.com/new', $this->manager()->find($this->tenant, $link->id)?->target->toString());
+    }
+
+    /**
+     * The dialog header chooses the template, never who may see it.
+     */
+    public function testTheDialogRequestKeepsTheAccessAndTenantChecks(): void
+    {
+        $this->boot();
+        $link  = $this->create('https://example.com');
+        $other = $this->create('https://example.org', null, $this->otherTenant);
+        $form  = ['short_link' => ['target' => 'https://example.com/changed']];
+
+        foreach (['GET', 'POST'] as $method) {
+            $this->client->request($method, self::BASE . '/' . $other->id->value . '/edit', $method === 'POST' ? $form : [], [], self::DIALOG);
+            self::assertSame(404, $this->httpStatus(), $method . ': another tenant\'s id is not found');
+            self::assertStringNotContainsString('example.org', $this->html());
+        }
+
+        $this->grant($this->tenant, false);
+        foreach (['/new', '/' . $link->id->value . '/edit'] as $path) {
+            foreach (['GET', 'POST'] as $method) {
+                $this->client->request($method, self::BASE . $path, $method === 'POST' ? $form : [], [], self::DIALOG);
+                self::assertSame(403, $this->httpStatus(), $method . ' ' . $path . ': a viewer cannot change links');
+                self::assertStringNotContainsString('name="short_link', $this->html());
+            }
+        }
+        self::assertSame(1, $this->linkCount());
+        self::assertSame('https://example.com', rtrim((string) $this->manager()->find($this->tenant, $link->id)?->target->toString(), '/'));
+    }
+
+    private function assertOpener(Crawler $crawler, string $testId, string $href, string $title): void
+    {
+        $link = $crawler->filter('a[data-testid="' . $testId . '"]');
+        self::assertCount(1, $link, $testId);
+        self::assertSame($href, $link->attr('href'), 'without JavaScript the link opens the page');
+        self::assertSame($href, $link->attr('data-nowo-ui-dialog-src'));
+        self::assertSame('short-link-form-dialog', $link->attr('data-nowo-ui-dialog-open'));
+        self::assertSame($title, $link->attr('data-nowo-ui-dialog-title'));
+        self::assertSame('dialog', $link->attr('aria-haspopup'));
     }
 
     public function testEditingChangesTargetTitleAndExpiryOnly(): void
@@ -534,6 +676,7 @@ abstract class UiTestCase extends KernelTestCase
         self::assertStringContainsString('Seen', $this->html());
         self::assertCount(0, $crawler->filter('form[action$="/delete"]'));
         self::assertStringNotContainsString(self::BASE . '/new', $this->html());
+        self::assertCount(0, $crawler->filter('#short-link-form-dialog'), 'no form dialog without Manage');
         $this->client->request('GET', self::BASE . '/' . $link->id->value . '/stats');
         self::assertSame(200, $this->httpStatus());
         self::assertStringNotContainsString(self::BASE . '/' . $link->id->value . '/edit', $this->html());

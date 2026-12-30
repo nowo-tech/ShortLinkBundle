@@ -1,0 +1,13 @@
+{#
+  Plan limit reached, instead of the create form: the message and a disabled button. Used by the page
+  (ui/form.html.twig) and by the dialog (ui/_form_fragment.html.twig). Variables: quota (Application\QuotaUsage), bundle,
+  dialog (bool, default false: adds a button that closes the dialog; the row moves into the dialog footer).
+#}
+{% set _dialog = dialog|default(false) %}
+<div class="{{ nowo_ui_class('flash_warning', bundle) }}" role="status" data-testid="short-link-quota-full">
+    {{ 'ui.quota.full'|trans({'%limit%': quota.limit|default(0)}, 'NowoShortLinkBundle') }}
+</div>
+<div class="{{ nowo_ui_class('form_actions', bundle) }}"{% if _dialog %} data-nowo-ui-dialog-actions{% endif %}>
+    <button type="button" class="{{ nowo_ui_class('btn_primary', bundle) }}" disabled>{{ 'ui.action.create'|trans({}, 'NowoShortLinkBundle') }}</button>
+    {% if _dialog %}<button type="button" class="{{ nowo_ui_class('btn_secondary', bundle) }}" data-nowo-ui-dialog-close>{{ 'ui.action.cancel'|trans({}, 'NowoShortLinkBundle') }}</button>{% endif %}
+</div>
