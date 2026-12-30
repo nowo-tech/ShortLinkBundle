@@ -146,7 +146,7 @@ next request, also in a FrankenPHP worker that keeps the kernel booted.
 
 ### Settings from the database
 
-With [InstanceSettingsBundle](https://github.com/nowo-tech/InstanceSettingsBundle) (^1.18) installed and enabled:
+With [InstanceSettingsBundle](https://github.com/nowo-tech/InstanceSettingsBundle) (^1.13.1) installed and enabled:
 
 ```yaml
 nowo_short_link:

@@ -16,7 +16,7 @@
 - `nowo-tech/ui-kit-bundle` ^2.49, `nowo-tech/form-kit-bundle` ^2.22 and `nowo-tech/outbound-url-guard-bundle` ^1.5
   (installed with the package; the UI stays off until `ui.enabled: true`).
 - Optional: `symfony/messenger` (click write mode `messenger`), `symfony/lock` (exact plan limits under concurrency),
-  `nowo-tech/instance-settings-bundle` ^1.18 (runtime settings from the database).
+  `nowo-tech/instance-settings-bundle` ^1.13.1 (runtime settings from the database).
 - What is planned and what is not: [ROADMAP.md](ROADMAP.md).
 
 ## Install

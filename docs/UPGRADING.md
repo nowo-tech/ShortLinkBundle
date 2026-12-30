@@ -55,7 +55,7 @@ No migration. The configuration of 1.2.0 stays valid, and every setting keeps co
   - `nowo-tech/transaction-doctrine` ^1.8.2 (was ^1.6). The bundle uses nothing new of it: the versions before 1.8.2 can
     lose writes of the host application when a write unit is repeated
     ([GHSA-9wh3-m3m5-jffx](https://github.com/nowo-tech/transaction-doctrine/security/advisories/GHSA-9wh3-m3m5-jffx)).
-  - `nowo-tech/instance-settings-bundle` older than 1.18 conflicts with this version. It is optional. Before 1.18 a value
+  - `nowo-tech/instance-settings-bundle` older than 1.13.1 conflicts with this version. It is optional. Before 1.13.1 a value
     read by a console command or a Messenger worker could stay in memory after it was changed.
 
 ## To 1.2.0

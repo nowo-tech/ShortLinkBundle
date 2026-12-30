@@ -371,7 +371,7 @@ jobs:
         run: |
           composer update 'nowo-tech/transaction-*' nowo-tech/instance-settings-bundle --prefer-lowest --prefer-dist --no-progress --no-interaction
           composer show 'nowo-tech/transaction-*'
-          composer show nowo-tech/instance-settings-bundle | grep -E '^versions : \* v1\.18\.'
+          composer show nowo-tech/instance-settings-bundle | grep -E '^versions : \* v1\.13\.1$'
 
       - name: PHPStan at the floor
         run: composer phpstan
