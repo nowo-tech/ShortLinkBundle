@@ -131,6 +131,21 @@ abstract class UiTestCase extends KernelTestCase
         self::assertCount(1, $crawler->filter('[data-testid="short-link-state-' . $link->code->value . '"]'));
     }
 
+    public function testTheEmptyListShowsItsMessageExactlyOnce(): void
+    {
+        $this->boot();
+
+        foreach (['' => 'No short link yet.', '?q=nothing-like-this' => 'No short link matches these filters.'] as $query => $message) {
+            $crawler = $this->client->request('GET', self::BASE . $query);
+            self::assertSame(200, $this->httpStatus());
+            $empty = $crawler->filter('[data-nowo-ui-region="empty"]');
+            self::assertCount(1, $empty);
+            self::assertSame(1, substr_count($this->html(), $message), $message);
+            self::assertCount(0, $empty->filter('.nowo-ui-empty__title'));
+            self::assertSame($message, trim($empty->filter('.nowo-ui-empty__message')->text()), 'the UiKit default text is not added');
+        }
+    }
+
     public function testTheListPagesByKeysetWithinTheQueryBudgetAndFilters(): void
     {
         $this->boot();

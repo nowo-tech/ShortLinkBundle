@@ -105,7 +105,7 @@ final readonly class ShortLinkPages
                 return $this->rowActions($row, $actionForms);
             },
             null,
-            new EmptyState($this->label($filtered ? 'ui.list.empty_filtered' : 'ui.list.empty'), null, $create[0] ?? null),
+            new EmptyState(null, $this->label($filtered ? 'ui.list.empty_filtered' : 'ui.list.empty'), $create[0] ?? null),
             $filtered ? $indexUrl : null,
             caption: $this->label('ui.list.caption'),
             bundle: self::BUNDLE,
