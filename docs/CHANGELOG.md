@@ -25,6 +25,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The search field of the list filter bar now shows its hint ("Code, title or target host", translated in the 7
+  locales) as the input placeholder.
+
 ## [1.2.1] - 2027-01-01
 
 ### Fixed

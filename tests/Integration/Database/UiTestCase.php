@@ -131,6 +131,20 @@ abstract class UiTestCase extends KernelTestCase
         self::assertCount(1, $crawler->filter('[data-testid="short-link-state-' . $link->code->value . '"]'));
     }
 
+    public function testTheSearchFieldSaysWhatItSearches(): void
+    {
+        $this->boot();
+
+        $crawler = $this->client->request('GET', self::BASE);
+        self::assertSame(200, $this->httpStatus());
+        $search = $crawler->filter('input[type="search"][name="q"]');
+        self::assertCount(1, $search);
+        self::assertSame('Code, title or target host', $search->attr('placeholder'), 'translated once, never the key');
+        // The label stays in the page (a host may only hide it visually), so it names the field: no aria-label over it.
+        self::assertSame('Search', trim($crawler->filter('label[for="' . $search->attr('id') . '"]')->text()));
+        self::assertNull($search->attr('aria-label'));
+    }
+
     public function testTheEmptyListShowsItsMessageExactlyOnce(): void
     {
         $this->boot();
