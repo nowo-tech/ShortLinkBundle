@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 1.2.2](#to-122)
 - [To 1.2.1](#to-121)
 - [To 1.2.0](#to-120)
 - [To 1.1.1](#to-111)
@@ -23,6 +24,14 @@
 - [To 0.1.0](#to-010)
 
 ## Unreleased
+
+## To 1.2.2
+
+From **1.2.1**:
+
+```bash
+composer update nowo-tech/short-link-bundle
+```
 
 No action required: the search field of the list filters now shows the `ui.filter.search_placeholder` text. A host that
 overrides that translation key will see its own text.

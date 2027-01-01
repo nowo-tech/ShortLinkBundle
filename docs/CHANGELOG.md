@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[1.2.2] - 2027-01-01](#122---2027-01-01)
 - [[1.2.1] - 2027-01-01](#121---2027-01-01)
 - [[1.2.0] - 2026-12-14](#120---2026-12-14)
 - [[1.1.1] - 2026-12-13](#111---2026-12-13)
@@ -24,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[0.1.0] - 2026-11-12](#010---2026-11-12)
 
 ## [Unreleased]
+
+## [1.2.2] - 2027-01-01
 
 ### Fixed
 
@@ -438,6 +441,7 @@ First release: slices S1 (domain + persistence), S2 (public redirect) and S3 (st
 - Docs set, Spec Kit baseline, Flex recipe, demos `symfony7` (Symfony 7.4) and `symfony8` (Symfony 8.1) on FrankenPHP
   worker mode with MySQL, UiKit's admin layout and default theme (REQ-DEMO-014) and FormKit (REQ-DEMO-015).
 
-[Unreleased]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.2.0...v1.2.1
 [0.1.0]: https://github.com/nowo-tech/ShortLinkBundle/releases/tag/v0.1.0
