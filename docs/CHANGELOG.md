@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[1.2.1] - 2027-01-01](#121---2027-01-01)
 - [[1.2.0] - 2026-12-14](#120---2026-12-14)
 - [[1.1.1] - 2026-12-13](#111---2026-12-13)
 - [[1.1.0] - 2026-11-25](#110---2026-11-25)
@@ -23,6 +24,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[0.1.0] - 2026-11-12](#010---2026-11-12)
 
 ## [Unreleased]
+
+## [1.2.1] - 2027-01-01
+
+### Fixed
+
+- The empty state of the link list shows its message once: it is passed to the UiKit empty state as the message, not
+  as the title, so the UiKit default text is no longer printed under it (also for the filtered list).
 
 ## [1.2.0] - 2026-12-14
 
@@ -425,5 +433,6 @@ First release: slices S1 (domain + persistence), S2 (public redirect) and S3 (st
 - Docs set, Spec Kit baseline, Flex recipe, demos `symfony7` (Symfony 7.4) and `symfony8` (Symfony 8.1) on FrankenPHP
   worker mode with MySQL, UiKit's admin layout and default theme (REQ-DEMO-014) and FormKit (REQ-DEMO-015).
 
-[Unreleased]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/nowo-tech/ShortLinkBundle/compare/v1.2.0...v1.2.1
 [0.1.0]: https://github.com/nowo-tech/ShortLinkBundle/releases/tag/v0.1.0
