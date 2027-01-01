@@ -24,6 +24,9 @@
 
 ## Unreleased
 
+No action required: the search field of the list filters now shows the `ui.filter.search_placeholder` text. A host that
+overrides that translation key will see its own text.
+
 ## To 1.2.1
 
 From **1.2.0**:

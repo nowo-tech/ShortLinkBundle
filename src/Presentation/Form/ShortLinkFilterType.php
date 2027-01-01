@@ -32,12 +32,12 @@ final class ShortLinkFilterType extends AbstractType
     public function buildForm(FormBuilderInterface $builder, array $options): void
     {
         $this->withBuilder($builder, function (): void {
+            // No root `placeholder` here: FormKit reads `placeholder => false` as "remove attr.placeholder" too.
             $this->addTypedField('q', SearchType::class, [
-                'label'       => 'ui.filter.search',
-                'help'        => false,
-                'required'    => false,
-                'placeholder' => false,
-                'attr'        => ['maxlength' => 100, 'placeholder' => 'ui.filter.search_placeholder'],
+                'label'    => 'ui.filter.search',
+                'help'     => false,
+                'required' => false,
+                'attr'     => ['maxlength' => 100, 'placeholder' => 'ui.filter.search_placeholder'],
             ]);
             $this->addTypedField('state', ChoiceType::class, [
                 'label'       => 'ui.filter.state',
